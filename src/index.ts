@@ -1,12 +1,16 @@
+import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { serve } from '@hono/node-server'
 import { createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
+import { Forwarder } from './forwarding/forwarder.js'
+import { Srs } from './forwarding/srs.js'
 import { createLogger } from './lib/logger.js'
 import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
 import { dnsMxResolver } from './outbound/mx.js'
+import { OutboundQueue } from './outbound/queue.js'
 import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
 import { DeliveryWorker } from './outbound/worker.js'
 import { AccountService } from './services/accounts.js'
@@ -30,6 +34,10 @@ const server = serve(
 )
 
 const store = new MessageStore(db, blobs)
+const srs = new Srs(
+  config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
+)
+const forwarder = new Forwarder(new OutboundQueue(db, blobs), srs, logger)
 const smtp =
   config.SMTP_INBOUND_PORT > 0
     ? createInboundSmtp({
@@ -49,6 +57,7 @@ const smtp =
         spam: config.RSPAMD_URL
           ? new RspamdClient(config.RSPAMD_URL, config.RSPAMD_TIMEOUT_MS)
           : undefined,
+        forwarding: { forwarder, srs },
         ipLimits: {
           maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
           connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
