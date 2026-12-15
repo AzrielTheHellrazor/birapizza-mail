@@ -39,7 +39,7 @@ describe('magic links', () => {
     const { message, parsed, token } = await sentMail(link.email_id)
     expect(message?.mailFrom).toBe('no-reply@shop.mail.example.test')
     expect(message?.accountId).toBeNull()
-    expect(parsed.subject).toBe('Giriş linkin')
+    expect(parsed.subject).toMatch(/: giriş linkin$/)
     expect(parsed.text).toContain(`https://app.example.com/auth?token=${token}`)
     expect(parsed.html).toContain('Giriş yap')
     expect(token.length).toBeGreaterThan(40)
