@@ -147,6 +147,23 @@ SMTP oturumu açılır.
 
 Birden çok süreç güvenle çalışabilir: alıcılar `FOR UPDATE SKIP LOCKED` ve süreli kilitle alınır.
 
+### IP ısınması ve sağlayıcı temposu
+
+Değerler Batu'nun onayladığı ısınma planından (15 Aralık 2026) gelir ve env ile değişir:
+
+| Ayar | Varsayılan | Etki |
+|---|---|---|
+| `WARMUP_START` | boş | Isınmanın 1. günü (`YYYY-MM-DD`). Boşsa günlük ve saatlik tavan yok |
+| `WARMUP_SCHEDULE` | `1:50,2:100,...,35:25000` | Günlük tavan basamakları (tüm teslim denemeleri, 24 saatlik kayan pencere) |
+| `OUTBOUND_PROVIDER_HOURLY_FRACTION` | `0.1` | Gmail, Microsoft ve Yahoo'ya saatte en çok günlük tavanın bu kadarı |
+| `OUTBOUND_PROVIDER_CONNECTIONS` | `2` | Sağlayıcı başına eş zamanlı SMTP oturumu |
+| `OUTBOUND_IPV4_ONLY` | `true` | Yalnızca IPv4 ile bağlan (itibar tek adreste birikir) |
+
+Tavan dolunca mail düşürülmez, kuyrukta bekler; bu bekleme deneme sayılmaz (deneme sayısı ve olay kaydı artmaz).
+Bir sağlayıcı `421` veya `4.7.x` (Gmail 4.7.28, Microsoft S3150) dönerse o sağlayıcıya
+gönderim 15 dakika durur, tekrarında süre iki katına çıkar (en çok 4 saat); başarılı bir teslim
+duraklamayı sıfırlar.
+
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.
 

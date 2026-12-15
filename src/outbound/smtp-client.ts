@@ -1,3 +1,5 @@
+import { promises as dns } from 'node:dns'
+import { isIP } from 'node:net'
 import SMTPConnection from 'nodemailer/lib/smtp-connection/index.js'
 
 export interface DeliveryAttempt {
@@ -9,6 +11,8 @@ export interface DeliveryAttempt {
   recipients: string[]
   raw: Buffer
   timeoutMs?: number
+  /** Connect to an IPv4 address of `host` only (TLS still uses `host` as the server name). */
+  ipv4Only?: boolean
 }
 
 export interface RecipientResult {
@@ -33,10 +37,29 @@ function describe(err: SmtpError): string {
  * usual between MTAs without MTA-STS/DANE), then MAIL/RCPT/DATA. Never throws; every recipient
  * gets an outcome.
  */
-export function deliverToHost(a: DeliveryAttempt): Promise<RecipientResult[]> {
+export async function deliverToHost(a: DeliveryAttempt): Promise<RecipientResult[]> {
+  let address = a.host
+  if (a.ipv4Only && !isIP(a.host)) {
+    try {
+      const v4 = await dns.resolve4(a.host)
+      if (!v4[0]) throw new Error('no A record')
+      address = v4[0]
+    } catch (err) {
+      return a.recipients.map((r) => ({
+        address: r,
+        outcome: 'temp' as const,
+        response: `no IPv4 address for ${a.host}: ${(err as Error).message}`,
+      }))
+    }
+  }
+  return session(a, address)
+}
+
+function session(a: DeliveryAttempt, address: string): Promise<RecipientResult[]> {
   const timeout = a.timeoutMs ?? 60_000
   const conn = new SMTPConnection({
-    host: a.host,
+    host: address,
+    servername: a.host,
     port: a.port,
     name: a.helo,
     secure: false,

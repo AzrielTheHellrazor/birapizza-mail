@@ -6,6 +6,7 @@ import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { createLogger } from './lib/logger.js'
 import { dnsMxResolver } from './outbound/mx.js'
+import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
 import { DeliveryWorker } from './outbound/worker.js'
 import { AccountService } from './services/accounts.js'
 import { MessageStore } from './services/messages.js'
@@ -64,6 +65,15 @@ const worker = config.OUTBOUND_ENABLED
       helo: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
       port: config.OUTBOUND_PORT,
       concurrency: config.OUTBOUND_CONCURRENCY,
+      ipv4Only: config.OUTBOUND_IPV4_ONLY,
+      throttle: new Throttle(db, {
+        warmupStart: config.WARMUP_START ? new Date(`${config.WARMUP_START}T00:00:00Z`) : null,
+        schedule: config.WARMUP_SCHEDULE
+          ? parseWarmupSchedule(config.WARMUP_SCHEDULE)
+          : DEFAULT_WARMUP_SCHEDULE,
+        providerHourlyFraction: config.OUTBOUND_PROVIDER_HOURLY_FRACTION,
+        maxConnectionsPerProvider: config.OUTBOUND_PROVIDER_CONNECTIONS,
+      }),
     })
   : null
 worker?.start()
