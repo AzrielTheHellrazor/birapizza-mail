@@ -214,6 +214,17 @@ export const outboundMessages = pgTable(
     blobId: text('blob_id').notNull(),
     size: integer('size').notNull(),
     messageIdHeader: text('message_id_header'),
+    /** Summary of the message as the send API received it (for status queries). */
+    fromHeader: text('from_header'),
+    subject: text('subject'),
+    to: jsonb('to').$type<string[]>().notNull().default([]),
+    cc: jsonb('cc').$type<string[]>().notNull().default([]),
+    bcc: jsonb('bcc').$type<string[]>().notNull().default([]),
+    replyTo: jsonb('reply_to').$type<string[]>().notNull().default([]),
+    tags: jsonb('tags').$type<{ name: string; value: string }[]>().notNull().default([]),
+    /** Delivery does not start before this time (scheduled send). */
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
+    canceledAt: timestamp('canceled_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('outbound_messages_app_created_idx').on(t.appId, t.createdAt)],
@@ -224,6 +235,7 @@ export const recipientStatus = pgEnum('outbound_recipient_status', [
   'delivered',
   'bounced',
   'suppressed',
+  'canceled',
 ])
 
 /** Delivery state per recipient (one SMTP transaction per message and destination domain). */
@@ -278,7 +290,7 @@ export const emailEvents = pgTable(
       .notNull()
       .references(() => outboundMessages.id, { onDelete: 'cascade' }),
     recipient: text('recipient').notNull(),
-    /** queued | delivered | deferred | bounced | suppressed */
+    /** queued | scheduled | delivered | deferred | bounced | suppressed | canceled */
     type: text('type').notNull(),
     detail: text('detail'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -287,6 +299,27 @@ export const emailEvents = pgTable(
     index('email_events_message_idx').on(t.messageId),
     index('email_events_app_created_idx').on(t.appId, t.createdAt),
   ],
+)
+
+/**
+ * Idempotency keys for the send API: a retried request with the same key returns the first
+ * response instead of sending twice. Keys are kept for 24 hours.
+ */
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    /** SHA-256 of method, path and body: the same key with another request is an error. */
+    requestHash: text('request_hash').notNull(),
+    /** Null while the first request is still running. */
+    statusCode: integer('status_code'),
+    response: jsonb('response'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.appId, t.key] })],
 )
 
 export type DkimKey = typeof dkimKeys.$inferSelect
