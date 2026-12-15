@@ -420,3 +420,26 @@ export const jmapUploads = pgTable(
   },
   (t) => [primaryKey({ columns: [t.accountId, t.blobId] })],
 )
+
+/** JMAP EmailSubmission (RFC 8621 section 7): links an outbound message to the Email it sent. */
+export const jmapSubmissions = pgTable(
+  'jmap_submissions',
+  {
+    /** Same id as the outbound message. */
+    id: uuid('id')
+      .primaryKey()
+      .references(() => outboundMessages.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    identityId: text('identity_id').notNull(),
+    /** The Email may be deleted later; the submission stays. */
+    emailId: uuid('email_id').notNull(),
+    threadId: uuid('thread_id').notNull(),
+    envelope: jsonb('envelope')
+      .$type<{ mailFrom: { email: string }; rcptTo: { email: string }[] }>()
+      .notNull(),
+    sendAt: timestamp('send_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('jmap_submissions_account_idx').on(t.accountId, t.sendAt)],
+)

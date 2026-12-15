@@ -4,7 +4,7 @@ import { accountOf, uint } from './args.js'
 import { invalidArguments, MethodError } from './errors.js'
 import type { JmapContext } from './types.js'
 
-export type StateType = 'Mailbox' | 'Email' | 'Thread'
+export type StateType = 'Mailbox' | 'Email' | 'Thread' | 'EmailSubmission' | 'Identity'
 
 /** Current state of a data type: the highest modseq of its changes, `0` before the first one. */
 export async function currentState(ctx: JmapContext, type: StateType): Promise<string> {

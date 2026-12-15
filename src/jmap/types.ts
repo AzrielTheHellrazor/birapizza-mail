@@ -1,6 +1,7 @@
 import type { Db } from '../db/client.js'
 import type { App, MailAccount } from '../db/schema.js'
 import type { Logger } from '../lib/logger.js'
+import type { OutboundQueue } from '../outbound/queue.js'
 import type { MessageStore } from '../services/messages.js'
 import type { BlobStore } from '../store/blobs.js'
 
@@ -8,6 +9,7 @@ export type Invocation = [name: string, args: Record<string, unknown>, callId: s
 
 export const CORE = 'urn:ietf:params:jmap:core'
 export const MAIL = 'urn:ietf:params:jmap:mail'
+export const SUBMISSION = 'urn:ietf:params:jmap:submission'
 
 export interface JmapLimits {
   maxSizeUpload: number
@@ -40,6 +42,9 @@ export interface JmapContext {
   logger: Logger
   /** Ids the client assigned with `#creationId`, filled by /set methods. */
   createdIds: Map<string, string>
+  /** Responses a method adds after its own, like the implicit Email/set of EmailSubmission/set. */
+  implicit: [name: string, args: Record<string, unknown>][]
+  queue: OutboundQueue
 }
 
 export type MethodHandler = (

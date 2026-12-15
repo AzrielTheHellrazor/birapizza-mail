@@ -9,8 +9,9 @@ import { dispatch, parseRequest } from '../jmap/dispatch.js'
 import { RequestError } from '../jmap/errors.js'
 import { METHODS } from '../jmap/methods/index.js'
 import { sessionResource } from '../jmap/session.js'
-import { CORE, DEFAULT_LIMITS, type JmapLimits, MAIL } from '../jmap/types.js'
+import { CORE, DEFAULT_LIMITS, type JmapLimits, MAIL, SUBMISSION } from '../jmap/types.js'
 import type { Logger } from '../lib/logger.js'
+import type { OutboundQueue } from '../outbound/queue.js'
 import type { MessageStore } from '../services/messages.js'
 import type { BlobStore } from '../store/blobs.js'
 
@@ -22,10 +23,11 @@ export interface JmapDeps {
   blobs: BlobStore
   logger: Logger
   maxMessageBytes: number
+  queue: OutboundQueue
   limits?: JmapLimits
 }
 
-const KNOWN = new Set([CORE, MAIL])
+const KNOWN = new Set([CORE, MAIL, SUBMISSION])
 
 /** Public base URL as the client sees it (Traefik terminates TLS and sets X-Forwarded-*). */
 function baseUrl(c: Context): string {
@@ -126,6 +128,8 @@ export function jmapRoutes(deps: JmapDeps) {
         limits,
         logger: deps.logger,
         createdIds: new Map(),
+        implicit: [],
+        queue: deps.queue,
       },
       (err, method) =>
         deps.logger.error('jmap method failed', {
