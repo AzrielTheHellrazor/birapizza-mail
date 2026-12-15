@@ -19,7 +19,7 @@ export interface InboundSmtpOptions {
   store: MessageStore
   logger: Logger
   /** Called after a message has been stored for one recipient. */
-  onDelivered?: (event: { accountId: string; messageId: string }) => void
+  onDelivered?: (event: { accountId: string; messageId: string; raw: Buffer }) => void
 }
 
 /** An error carrying an SMTP reply code, as smtp-server expects. */
@@ -112,7 +112,11 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               message_id: message.id,
               size: withTrace.length,
             })
-            opts.onDelivered?.({ accountId: found.account.id, messageId: message.id })
+            opts.onDelivered?.({
+              accountId: found.account.id,
+              messageId: message.id,
+              raw: withTrace,
+            })
           }
           callback()
         })

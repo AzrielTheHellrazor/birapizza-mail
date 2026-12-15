@@ -290,7 +290,7 @@ export const emailEvents = pgTable(
       .notNull()
       .references(() => outboundMessages.id, { onDelete: 'cascade' }),
     recipient: text('recipient').notNull(),
-    /** queued | scheduled | delivered | deferred | bounced | suppressed | canceled */
+    /** queued | scheduled | delivered | deferred | bounced | suppressed | canceled | complained */
     type: text('type').notNull(),
     detail: text('detail'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

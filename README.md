@@ -27,6 +27,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/admin/apps` | admin | App'leri listele |
 | GET | `/admin/apps/:id` | admin | App detayı |
 | PATCH | `/admin/apps/:id` | admin | `{ name?, status?: "active" \| "suspended", daily_send_limit? }` |
+| POST | `/admin/feedback` | admin | Şikâyet raporu (ARF, `message/rfc822`) işle |
 | GET | `/admin/apps/:id/dns` | admin | App domaininin MX, SPF, DKIM, DMARC kayıtları |
 | POST | `/admin/apps/:id/keys` | admin | API anahtarı oluştur `{ name }` (anahtar bir kez döner) |
 | GET | `/admin/apps/:id/keys` | admin | Anahtarları listele (gizli kısım olmadan) |
@@ -99,7 +100,7 @@ yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flag
 ## Webhook'lar
 
 Olaylar: `email.sent`, `email.scheduled`, `email.delivered`, `email.delivery_delayed`,
-`email.bounced`, `email.suppressed`, `email.canceled`, `email.received` (gelen mail bir hesaba
+`email.bounced`, `email.suppressed`, `email.canceled`, `email.complained`, `email.received` (gelen mail bir hesaba
 kaydedildiğinde). Gövde `{ "type", "created_at", "data": { ... } }` biçimindedir.
 
 İmza [Standard Webhooks](https://www.standardwebhooks.com) şemasıdır (Resend'in kullandığı Svix ile
@@ -146,6 +147,14 @@ SMTP oturumu açılır.
   anahtarı ilk çağrıda üretilir.
 
 Birden çok süreç güvenle çalışabilir: alıcılar `FOR UPDATE SKIP LOCKED` ve süreli kilitle alınır.
+
+### Şikâyetler (FBL)
+
+Microsoft JMRP, Yahoo CFL gibi döngülerin gönderdiği ARF raporları (RFC 5965) iki yoldan işlenir:
+bizim MX'imize gelen herhangi bir mail ARF ise otomatik, ya da `POST /admin/feedback` ile elle.
+Rapor, orijinal `Message-ID` ile bizim gönderdiğimiz maile eşlenir; şikâyet eden alıcı app'in
+suppression listesine (`complaint`) girer ve `email.complained` webhook'u kuyruğa alınır. Alıcıyı
+gizleyen raporlarda (Yahoo) mail tek alıcılıysa o alıcı kullanılır, değilse yalnızca olay kaydedilir.
 
 ### IP ısınması ve sağlayıcı temposu
 
