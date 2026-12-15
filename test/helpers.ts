@@ -40,12 +40,24 @@ export async function setupTestApp() {
   const admin = (method: string, path: string, body?: unknown) =>
     request(method, path, { token: ADMIN_TOKEN, body })
 
+  /** Creates an app with an API key and returns both. */
+  const appWithKey = async (slug: string) => {
+    const created = await admin('POST', '/admin/apps', { slug, name: slug })
+    if (created.status !== 201) throw new Error(`appWithKey(${slug}): ${created.status}`)
+    const { app: a } = await created.json()
+    const { api_key } = await (
+      await admin('POST', `/admin/apps/${a.id}/keys`, { name: 'k' })
+    ).json()
+    return { app: a, key: api_key.key as string, keyId: api_key.id as string }
+  }
+
   return {
     app,
+    appWithKey,
     db,
     request,
     admin,
-    reset: () => db.execute(sql`truncate table api_keys, apps cascade`),
+    reset: () => db.execute(sql`truncate table mail_accounts, api_keys, apps cascade`),
     close,
   }
 }

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { index, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
 
 export const appStatus = pgEnum('app_status', ['active', 'suspended'])
 
@@ -39,5 +39,29 @@ export const apiKeys = pgTable(
   (t) => [index('api_keys_app_id_idx').on(t.appId)],
 )
 
+/** A mailbox owned by an app, always under the app's mail domain. */
+export const mailAccounts = pgTable(
+  'mail_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'restrict' }),
+    localPart: text('local_part').notNull(),
+    /** Full address, lowercase. Globally unique. */
+    address: text('address').notNull().unique(),
+    displayName: text('display_name'),
+    /** scrypt hash (see `lib/password.ts`). Used for IMAP/JMAP/SMTP login later. */
+    passwordHash: text('password_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [unique('mail_accounts_app_local_part_unique').on(t.appId, t.localPart)],
+)
+
 export type App = typeof apps.$inferSelect
 export type ApiKey = typeof apiKeys.$inferSelect
+export type MailAccount = typeof mailAccounts.$inferSelect
