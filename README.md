@@ -312,7 +312,45 @@ Değerler Batu'nun onayladığı ısınma planından (15 Aralık 2026) gelir ve 
 Tavan dolunca mail düşürülmez, kuyrukta bekler; bu bekleme deneme sayılmaz (deneme sayısı ve olay kaydı artmaz).
 Bir sağlayıcı `421` veya `4.7.x` (Gmail 4.7.28, Microsoft S3150) dönerse o sağlayıcıya
 gönderim 15 dakika durur, tekrarında süre iki katına çıkar (en çok 4 saat); başarılı bir teslim
-duraklamayı sıfırlar.
+duraklamayı sıfırlar. Gmail, Microsoft ve Yahoo dışındaki alıcılarda duraklama yalnızca o alıcı
+alan adına uygulanır.
+
+### Giden spam koruması
+
+Tek gönderim IP'sinin karalisteye girmemesi için (Batu'nun kararları, 15 Aralık 2026):
+
+- **Engel cevapları:** alıcı sunucu itibar nedeniyle reddederse (`5.7.x` + "blocked/listed/spam",
+  Spamhaus, Microsoft S3140, 5.7.511 ...) o sağlayıcıya/alan adına gönderim en uzun süre (4 saat)
+  durur, ntfy uyarısı gider. Adres suppression'a alınmaz (suç alıcıda değil).
+- **Soft bounce:** bir adrese 30 günde 3 kez kalıcı olmayan sebeple teslim edilemezse
+  (süre doldu, kutu dolu ...) adres `soft_bounce` olarak suppression'a girer.
+- **Otomatik durdurma:** 5 dakikada bir her app'in son 24 saati incelenir. En az
+  `GUARD_MIN_SAMPLE` (20) denemede bounce oranı `GUARD_MAX_BOUNCE_RATE` (%5) veya şikâyet oranı
+  `GUARD_MAX_COMPLAINT_RATE` (%0.1) aşılırsa app'in gönderimi durur: kuyruktaki mail bekler, yeni
+  mail `403 sending_paused` alır, acil ntfy uyarısı gider. Karaliste kaynaklı bounce'lar sayılmaz.
+  Yalnızca admin açar: `POST /admin/apps/:id/resume` (elle durdurmak: `POST /admin/apps/:id/pause`
+  `{ "reason": "..." }`). Açıldıktan sonra eski olaylar tekrar sayılmaz.
+- **Ani hacim artışı:** bir app/hesap son 1 saatte normal saatlik hacminin `GUARD_SPIKE_FACTOR`
+  (10) katını ve en az `GUARD_SPIKE_MIN` (100) alıcıyı aşarsa yalnızca uyarı gider, gönderim durmaz.
+- **Giden içerik taraması:** `RSPAMD_URL` varsa her giden mail kuyruğa girmeden Rspamd'den geçer
+  (kimlikli gönderici olarak). Puanı `OUTBOUND_SPAM_REJECT_SCORE` (10) veya üstü ise ya da Rspamd
+  `reject` derse mail gönderilmez, API `422 rejected_as_spam` döner. Rspamd erişilemezse mail
+  taranmadan gider. Kapatmak için `OUTBOUND_SPAM_SCAN=false`.
+- **Karaliste izleme:** `OUTBOUND_IPS` doluysa saatte bir (`BLOCKLIST_CHECK_MINUTES`) Barracuda,
+  SpamCop, PSBL, Mailspike, UCEPROTECT-1 ve `SPAMHAUS_DQS_KEY` varsa Spamhaus ZEN (IP) + DBL
+  (`BLOCKLIST_DOMAINS`, varsayılan `MAIL_BASE_DOMAIN`) sorgulanır. Listede çıkarsa acil uyarı gider.
+  Spamhaus, Hetzner DNS'inden gelen anahtarsız sorguları reddettiği için DQS anahtarı gerekir.
+- **Günlük limit** alıcı sayısıyla ölçülür.
+- **Uyarılar:** `NTFY_URL` + `NTFY_TOPIC` (+ korumalı topic için `NTFY_TOKEN`) ile ntfy'a gider;
+  her zaman `alert` mesajıyla loglanır. Aynı uyarı en fazla saatte bir (bazıları 6 saatte bir) tekrarlanır.
+
+### Abonelikten çıkma (List-Unsubscribe)
+
+`POST /v1/emails` gövdesinde `"unsubscribe": true` (SDK: `unsubscribe: true`) bülten tarzı maile
+RFC 8058 tek tıkla çıkma başlıklarını ekler (DKIM imzası bunları kapsar). Tek alıcı gerekir. Bağlantı
+`<PUBLIC_API_URL>/unsubscribe/<token>` (varsayılan `https://api.<MAIL_BASE_DOMAIN>`); mail
+istemcisinin POST'u veya sayfadaki onay butonu alıcıyı app'in suppression listesine (`unsubscribe`)
+ekler. Token imzalıdır, tablo tutulmaz.
 
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.
