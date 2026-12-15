@@ -28,6 +28,14 @@ export const apps = pgTable('apps', {
   status: appStatus('status').notNull().default('active'),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
+  /**
+   * Set when outbound sending is stopped (automatically on high bounce/complaint rates, or by
+   * an admin). Queued mail waits and new mail is refused until an admin resumes sending.
+   */
+  sendingPausedAt: timestamp('sending_paused_at', { withTimezone: true }),
+  sendingPausedReason: text('sending_paused_reason'),
+  /** Last resume: rate checks only count events after it, so old bounces do not re-pause. */
+  sendingResumedAt: timestamp('sending_resumed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
