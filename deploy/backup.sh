@@ -52,7 +52,7 @@ compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
   || fail "could not list blob ids"
 
 # 3. New blobs into the mirror (never overwrites, never deletes).
-SRC=$(docker volume inspect -f '{{.Mountpoint}}' "${PROJECT}_biramail-data")/blobs
+SRC=$(docker volume inspect -f '{{.Mountpoint}}' "${DATA_VOLUME:-biramail-data}")/blobs
 if [ -d "$SRC" ]; then
   (cd "$SRC" && find . -type f ! -name '*.tmp') | while read -r f; do
     [ -e "$BACKUP_DIR/blobs/$f" ] && continue
