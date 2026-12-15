@@ -34,7 +34,8 @@ export function encodeCursor(m: Pick<Message, 'receivedAt' | 'id'>): string {
 export function decodeCursor(cursor: string): MessageCursor {
   const [at, id] = Buffer.from(cursor, 'base64url').toString().split('|')
   const receivedAt = new Date(at ?? '')
-  if (!id || Number.isNaN(receivedAt.getTime())) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  if (!id || !uuid.test(id) || Number.isNaN(receivedAt.getTime())) {
     throw new ApiError(400, 'validation_error', 'Invalid cursor')
   }
   return { receivedAt, id }
