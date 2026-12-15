@@ -8,6 +8,7 @@ import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
+import { AccountAuthenticator } from './jmap/auth.js'
 import { createLogger } from './lib/logger.js'
 import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
@@ -21,6 +22,7 @@ import { AccountService } from './services/accounts.js'
 import { MessageStore } from './services/messages.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
+import { createSubmissionSmtp } from './smtp/submission.js'
 import { FsBlobStore } from './store/blobs.js'
 import { WebhookDispatcher } from './webhooks/dispatcher.js'
 import { recordReceived } from './webhooks/events.js'
@@ -112,6 +114,39 @@ smtp?.listen(config.SMTP_INBOUND_PORT, () =>
   logger.info('smtp listening', { port: config.SMTP_INBOUND_PORT }),
 )
 
+// Message submission for mail clients (587 STARTTLS, 465 implicit TLS).
+const submissionTls =
+  config.SMTP_TLS_KEY_FILE && config.SMTP_TLS_CERT_FILE
+    ? { key: readFileSync(config.SMTP_TLS_KEY_FILE), cert: readFileSync(config.SMTP_TLS_CERT_FILE) }
+    : undefined
+const submissionAuth = new AccountAuthenticator(db)
+const submissionQueue = new OutboundQueue(db, blobs, outboundScan)
+const submissionServers = (
+  [
+    [config.SUBMISSION_PORT, false],
+    [config.SUBMISSIONS_PORT, true],
+  ] as const
+)
+  .filter(([port]) => port > 0)
+  .map(([port, secure]) => {
+    const server = createSubmissionSmtp({
+      hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      maxMessageBytes: config.MAX_MESSAGE_BYTES,
+      tls: submissionTls,
+      secure,
+      authenticator: submissionAuth,
+      queue: submissionQueue,
+      logger,
+      ipLimits: {
+        maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
+        connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
+      },
+    })
+    server.on('error', (err) => logger.error('submission server error', { error: String(err) }))
+    server.listen(port, () => logger.info('submission listening', { port, secure }))
+    return server
+  })
+
 const worker = config.OUTBOUND_ENABLED
   ? new DeliveryWorker({
       db,
@@ -168,6 +203,7 @@ webhooks.start()
 const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   smtp?.close(() => {})
+  for (const s of submissionServers) s.close(() => {})
   void worker?.stop()
   guard.stop()
   blocklists?.stop()
