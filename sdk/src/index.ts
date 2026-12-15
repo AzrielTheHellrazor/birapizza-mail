@@ -117,6 +117,21 @@ export interface MagicLink {
   created_at: string
 }
 
+export interface Domain {
+  id: string
+  domain: string
+  status: 'pending' | 'verified'
+  verified_at: string | null
+  created_at: string
+}
+
+export interface DnsRecord {
+  type: 'TXT' | 'MX'
+  name: string
+  value: string
+  priority?: number
+}
+
 export interface Webhook {
   id: string
   url: string
@@ -254,9 +269,10 @@ export class BiraMail {
   }
 
   readonly accounts = {
-    create: (a: { localPart: string; displayName?: string; password?: string }) =>
+    create: (a: { localPart: string; domain?: string; displayName?: string; password?: string }) =>
       this.request<{ account: Account; password?: string }>('POST', '/v1/accounts', {
         local_part: a.localPart,
+        domain: a.domain,
         display_name: a.displayName,
         password: a.password,
       }),
@@ -348,6 +364,24 @@ export class BiraMail {
     /** Consumes the token from the link; fails with 401 if unknown, used or expired. */
     verify: (token: string) =>
       this.request<{ magic_link: MagicLink }>('POST', '/v1/magic-links/verify', { token }),
+  }
+
+  readonly domains = {
+    /** Returns the DNS records to publish; then call `verify`. */
+    create: (domain: string) =>
+      this.request<{ domain: Domain; records: DnsRecord[] }>('POST', '/v1/domains', { domain }),
+    list: () => this.request<{ domains: Domain[] }>('GET', '/v1/domains'),
+    get: (id: string) =>
+      this.request<{ domain: Domain; records: DnsRecord[] }>(
+        'GET',
+        `/v1/domains/${encodeURIComponent(id)}`,
+      ),
+    verify: (id: string) =>
+      this.request<{
+        domain: Domain
+        checks: { verification: boolean; mx: boolean; spf: boolean; dkim: boolean; dmarc: boolean }
+      }>('POST', `/v1/domains/${encodeURIComponent(id)}/verify`),
+    remove: (id: string) => this.request<null>('DELETE', `/v1/domains/${encodeURIComponent(id)}`),
   }
 
   readonly webhooks = {

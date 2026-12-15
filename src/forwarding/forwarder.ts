@@ -1,6 +1,7 @@
 import type { App, MailAccount } from '../db/schema.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
+import { domainOf } from '../services/domains.js'
 import type { Srs } from './srs.js'
 
 /** Mail that already went through this many hops is not forwarded again (RFC 5321 6.3). */
@@ -61,7 +62,8 @@ export class Forwarder {
       const res = await this.queue.enqueue({
         app,
         accountId: account.id,
-        mailFrom: this.srs.forward(opts.sender, app.mailDomain),
+        // The account's own domain: its SPF names our servers (custom domains too).
+        mailFrom: this.srs.forward(opts.sender, domainOf(account.address)),
         recipients: targets,
         raw: opts.raw,
       })

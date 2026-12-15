@@ -9,6 +9,8 @@ const displayNameSchema = z.string().trim().min(1).max(200).nullable()
 
 const CreateBody = z.object({
   local_part: localPartSchema,
+  /** A verified custom domain of the app; default its primary domain. */
+  domain: z.string().trim().toLowerCase().max(253).optional(),
   display_name: displayNameSchema.optional(),
   /** Omit to let the service generate one; it is returned once. */
   password: passwordSchema.optional(),
@@ -52,6 +54,7 @@ export function v1AccountRoutes(
       const body = await parseBody(c, CreateBody)
       const { account, generatedPassword } = await accounts.create(c.get('app'), {
         localPart: body.local_part,
+        domain: body.domain,
         displayName: body.display_name,
         password: body.password,
       })
