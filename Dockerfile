@@ -17,6 +17,6 @@ COPY --from=build /app/dist ./dist
 COPY drizzle ./drizzle
 USER node
 VOLUME /var/lib/biramail
-# HTTP API and inbound SMTP (map host port 25 to 2525)
-EXPOSE 3000 2525
+# HTTP API, MX (host 25), submission (587, 465), IMAP (143, 993)
+EXPOSE 3000 2525 2587 2465 2143 2993
 CMD ["node", "dist/index.js"]

@@ -23,10 +23,45 @@ Never push or merge anything else into `main`: whatever lands there goes live.
   network. Traefik serves it at `https://api.mail.bira.pizza` (Let's Encrypt).
 - `db`: its own PostgreSQL 16, reachable only from `app`.
 
-No host ports are published, so Stalwart keeps 25/465/587/143/993/4190 and
+Until the MX cutover the mail ports are published only on 127.0.0.1 high ports
+(12525, 12587, 12465, 12143, 12993), so Stalwart keeps 25/465/587/143/993 and
 Traefik keeps 80/443. Inbound SMTP (`SMTP_INBOUND_PORT=0`) and outbound
-delivery (`OUTBOUND_ENABLED=false`) start switched off; turn them on in
-`app.env` when the MX cutover is planned.
+delivery (`OUTBOUND_ENABLED=false`) start switched off.
+
+## MX cutover
+
+Every step needs Batu's approval. MX stays `mail.bira.pizza`; only the owner of
+the host ports changes.
+
+1. Certificates: in `.env` set `COMPOSE_PROFILES=certs` and `TRAEFIK_ACME_DIR`
+   (the folder holding Traefik's `acme.json`). The `certs` service writes
+   `/var/lib/biramail-certs/<domain>/cert.pem` and `key.pem`; the app re-reads
+   them hourly.
+2. `app.env`:
+
+   ```sh
+   SMTP_HOSTNAME=mail.bira.pizza
+   SMTP_TLS_KEY_FILE=/var/lib/biramail-certs/mail.bira.pizza/key.pem
+   SMTP_TLS_CERT_FILE=/var/lib/biramail-certs/mail.bira.pizza/cert.pem
+   SMTP_INBOUND_PORT=2525
+   SUBMISSION_PORT=2587
+   SUBMISSIONS_PORT=2465
+   IMAP_PORT=2143
+   IMAPS_PORT=2993
+   OUTBOUND_ENABLED=true
+   ```
+
+   `docker compose up -d` and test on the local ports first
+   (`openssl s_client -starttls smtp -connect 127.0.0.1:12525`).
+3. Cut over: stop Stalwart (`docker compose stop` in its folder), then in
+   `.env` set `PUBLISH_SMTP=25`, `PUBLISH_SUBMISSION=587`,
+   `PUBLISH_SUBMISSIONS=465`, `PUBLISH_IMAP=143`, `PUBLISH_IMAPS=993` and
+   `MAIL_HTTP_HOST=mail.bira.pizza` (after removing Stalwart's Traefik router
+   for that host), and `docker compose up -d`.
+4. Check that the logs show the real client IP for both an IPv4 and an IPv6
+   connection (the app sits on the IPv6 `mail` network for this).
+
+Rollback: clear the `PUBLISH_*` values, `docker compose up -d`, start Stalwart.
 
 | File | Content | Changed by |
 | --- | --- | --- |

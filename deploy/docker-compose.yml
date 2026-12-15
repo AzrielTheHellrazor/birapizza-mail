@@ -2,8 +2,9 @@
 #
 # Lives at /server/services/biramail. The deploy workflow uploads this file and
 # sets BIRAMAIL_TAG in .env; secrets stay on the server in app.env and db.env.
-# It publishes NO host ports: HTTP goes through Traefik on the shared `proxy`
-# network, and Stalwart keeps 25/465/587/143/993/4190.
+# HTTP goes through Traefik on the shared `proxy` network. The mail ports are
+# published only on 127.0.0.1 high ports until the MX cutover; on cutover day
+# the PUBLISH_* values in .env move them to 25/587/465/143/993 (see README).
 
 name: biramail
 
@@ -18,10 +19,21 @@ services:
       RSPAMD_URL: http://rspamd:11333
     volumes:
       - biramail-data:/var/lib/biramail
+      # PEM files of the mail host name from the certs service (read-only).
+      - biramail-certs:/var/lib/biramail-certs:ro
+    # Each listener is enabled in app.env (SMTP_INBOUND_PORT=2525, SUBMISSION_PORT=2587,
+    # SUBMISSIONS_PORT=2465, IMAP_PORT=2143, IMAPS_PORT=2993); the app is not root, so it
+    # listens on high ports and the host maps the standard ones onto them.
+    ports:
+      - "${PUBLISH_SMTP:-127.0.0.1:12525}:2525"
+      - "${PUBLISH_SUBMISSION:-127.0.0.1:12587}:2587"
+      - "${PUBLISH_SUBMISSIONS:-127.0.0.1:12465}:2465"
+      - "${PUBLISH_IMAP:-127.0.0.1:12143}:2143"
+      - "${PUBLISH_IMAPS:-127.0.0.1:12993}:2993"
     depends_on:
       db:
         condition: service_healthy
-    networks: [default, proxy]
+    networks: [default, proxy, mail]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/ready"]
       interval: 10s
@@ -32,10 +44,34 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: proxy
-      traefik.http.routers.biramail.rule: Host(`${BIRAMAIL_HOST:-api.mail.bira.pizza}`)
+      # MAIL_HTTP_HOST (mail.bira.pizza after the cutover) keeps Traefik renewing the
+      # certificate the mail listeners use; it defaults to the API host.
+      traefik.http.routers.biramail.rule: Host(`${BIRAMAIL_HOST:-api.mail.bira.pizza}`) || Host(`${MAIL_HTTP_HOST:-api.mail.bira.pizza}`)
       traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-https}
       traefik.http.routers.biramail.tls.certresolver: letsencrypt
       traefik.http.services.biramail.loadbalancer.server.port: "3000"
+
+  # Copies the Let's Encrypt certificates Traefik keeps in acme.json out as PEM files
+  # (one folder per domain) for the mail listeners. Only runs with COMPOSE_PROFILES=certs
+  # and TRAEFIK_ACME_DIR set in .env; the app re-reads renewed files hourly.
+  certs:
+    image: ldez/traefik-certs-dumper:v2.9.3
+    profiles: [certs]
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        while ! [ -e /traefik/acme.json ]; do sleep 5; done;
+        exec traefik-certs-dumper file --version v2 --watch
+        --source /traefik/acme.json --dest /certs --domain-subdir=true
+        --crt-name cert --crt-ext .pem --key-name key --key-ext .pem
+        --post-hook 'chown -R 1000:1000 /certs'
+    volumes:
+      - ${TRAEFIK_ACME_DIR:-/nonexistent}:/traefik:ro
+      - biramail-certs:/certs
+    network_mode: none
+    mem_limit: 64m
 
   db:
     image: postgres:16-alpine
@@ -94,6 +130,12 @@ configs:
       enabled = false;
 
 networks:
+  # An IPv6 network for the app lets Docker forward published ports with ip6tables NAT
+  # instead of docker-proxy, so the app sees the real IPv6 address of a sending server
+  # (SPF checks and per-IP limits depend on it). A separate network, so the existing
+  # default network does not have to be recreated.
+  mail:
+    enable_ipv6: true
   proxy:
     external: true
 
@@ -106,3 +148,5 @@ volumes:
     name: biramail-rspamd
   biramail-redis:
     name: biramail-redis
+  biramail-certs:
+    name: biramail-certs
