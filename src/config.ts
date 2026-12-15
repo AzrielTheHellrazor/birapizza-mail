@@ -23,6 +23,14 @@ const ConfigSchema = z.object({
   /** PEM files for STARTTLS on the inbound listener (both or neither). */
   SMTP_TLS_KEY_FILE: z.string().min(1).optional(),
   SMTP_TLS_CERT_FILE: z.string().min(1).optional(),
+  /** Run the outbound delivery worker in this process. */
+  OUTBOUND_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Remote SMTP port for outbound delivery (25; other values only for testing). */
+  OUTBOUND_PORT: z.coerce.number().int().min(1).max(65535).default(25),
+  OUTBOUND_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 })
 
