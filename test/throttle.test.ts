@@ -1,18 +1,19 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type App, apps, emailEvents, outboundRecipients } from '../src/db/schema.js'
+import { type App, apps, emailEvents, outboundRecipients, suppressions } from '../src/db/schema.js'
 import { silentLogger } from '../src/lib/logger.js'
 import { OutboundQueue } from '../src/outbound/queue.js'
 import type { DeliveryAttempt, RecipientResult } from '../src/outbound/smtp-client.js'
 import {
   DEFAULT_WARMUP_SCHEDULE,
   dailyCap,
+  isBlockReply,
   isRateLimitReply,
   parseWarmupSchedule,
   providerOf,
   Throttle,
 } from '../src/outbound/throttle.js'
-import { DeliveryWorker } from '../src/outbound/worker.js'
+import { DeliveryWorker, SOFT_BOUNCE_LIMIT } from '../src/outbound/worker.js'
 import { MessageStore } from '../src/services/messages.js'
 import { setupTestApp } from './helpers.js'
 
@@ -47,6 +48,26 @@ describe('warm-up schedule', () => {
     expect(isRateLimitReply('451 4.7.500 Server busy (S3150)')).toBe(true)
     expect(isRateLimitReply('451 4.3.0 Temporary failure')).toBe(false)
     expect(isRateLimitReply('550 5.1.1 User unknown')).toBe(false)
+  })
+
+  it('spots reputation blocks but not bad addresses', () => {
+    expect(
+      isBlockReply(
+        '554 5.7.1 Service unavailable; Client host [1.2.3.4] blocked using zen.spamhaus.org',
+      ),
+    ).toBe(true)
+    expect(
+      isBlockReply(
+        '550 5.7.1 [1.2.3.4] Our system has detected that this message is likely unsolicited mail',
+      ),
+    ).toBe(true)
+    expect(
+      isBlockReply("550 5.7.1 Unfortunately, messages from [1.2.3.4] weren't sent. (S3140)"),
+    ).toBe(true)
+    expect(isBlockReply('550 5.7.511 Access denied, banned sender')).toBe(true)
+    expect(isBlockReply('550 5.1.1 User unknown')).toBe(false)
+    expect(isBlockReply('421 4.7.0 Try again later, closing connection')).toBe(false)
+    expect(isBlockReply('550 5.7.1 Relaying denied')).toBe(false)
   })
 })
 
@@ -173,6 +194,65 @@ describe('throttled delivery', () => {
     expect(b?.lastResponse).toMatch(/google paused/)
     expect(b?.nextAttemptAt.getTime()).toBe(clock.getTime() + 15 * 60_000)
     expect(throttle.o.pauseMs).toBe(15 * 60_000)
+  })
+
+  it('pauses only the recipient domain of a small receiver', async () => {
+    const { send } = await setup()
+    await send('a@example.org')
+    const throttle = new Throttle(t.db)
+    await worker(throttle, async (a) =>
+      a.recipients.map((address) => ({
+        address,
+        outcome: 'temp' as const,
+        response: '421 4.7.0 Slow down',
+      })),
+    ).tick()
+    await send('b@example.org')
+    await send('c@example.net')
+    const seen: string[] = []
+    await worker(throttle, async (a) => {
+      seen.push(...a.recipients)
+      return ok(a)
+    }).tick()
+    expect(seen).toEqual(['c@example.net'])
+  })
+
+  it('treats a reputation block as a long pause without suppressing the address', async () => {
+    const { send } = await setup()
+    await send('a@outlook.com')
+    const throttle = new Throttle(t.db)
+    await worker(throttle, async (a) =>
+      a.recipients.map((address) => ({
+        address,
+        outcome: 'perm' as const,
+        response: "550 5.7.1 Unfortunately, messages from [1.2.3.4] weren't sent. (S3140)",
+      })),
+    ).tick()
+    expect(await t.db.select().from(suppressions)).toHaveLength(0)
+    await send('b@outlook.com')
+    await worker(throttle, ok).tick()
+    const b = (await t.db.select().from(outboundRecipients)).find(
+      (r) => r.address === 'b@outlook.com',
+    )
+    expect(b?.status).toBe('queued')
+    expect(b?.nextAttemptAt.getTime()).toBe(clock.getTime() + throttle.o.maxPauseMs)
+  })
+
+  it('suppresses an address after repeated soft bounces', async () => {
+    const { send } = await setup()
+    const full = async (a: DeliveryAttempt) =>
+      a.recipients.map((address) => ({
+        address,
+        outcome: 'perm' as const,
+        response: '552 5.2.2 Mailbox full',
+      }))
+    for (let i = 0; i < SOFT_BOUNCE_LIMIT; i++) {
+      expect(await t.db.select().from(suppressions)).toHaveLength(0)
+      await send('full@example.org')
+      await worker(new Throttle(t.db), full).tick()
+    }
+    const [s] = await t.db.select().from(suppressions)
+    expect(s).toMatchObject({ address: 'full@example.org', reason: 'soft_bounce' })
   })
 
   it('limits parallel sessions per provider', async () => {

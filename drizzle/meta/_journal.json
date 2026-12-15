@@ -99,6 +99,20 @@
       "when": 1797359746344,
       "tag": "0013_app_domains",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797360171590,
+      "tag": "0014_app_sending_pause",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797361638001,
+      "tag": "0015_log_events",
+      "breakpoints": true
     }
   ]
 }

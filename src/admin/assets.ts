@@ -1,0 +1,420 @@
+// Static files of the admin panel. Kept as strings so the build needs no asset copying.
+// The script builds all DOM with textContent (never innerHTML with data), and the page is
+// served with a CSP that allows only these same-origin files.
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+
+export function loginHtml(error?: string): string {
+  return `<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>biramail admin · giriş</title><link rel="stylesheet" href="/admin/ui/app.css"></head>
+<body class="login"><form method="post" action="/admin/ui/login" class="card login-card">
+<h1>biramail admin</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
+<label>Admin token<input type="password" name="token" autocomplete="current-password" required autofocus></label>
+<button type="submit">Giriş</button>
+</form></body></html>`
+}
+
+export const PANEL_HTML = `<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>biramail admin</title><link rel="stylesheet" href="/admin/ui/app.css"></head>
+<body>
+<header>
+  <strong>biramail</strong>
+  <nav id="nav">
+    <a href="#/">Genel bakış</a>
+    <a href="#/apps">Uygulamalar</a>
+    <a href="#/accounts">Hesaplar</a>
+    <a href="#/outbound">Giden kuyruk</a>
+    <a href="#/suppressions">Engel listesi</a>
+    <a href="#/logs">Loglar</a>
+  </nav>
+  <form method="post" action="/admin/ui/logout"><button class="link">Çıkış</button></form>
+</header>
+<main id="main"></main>
+<div id="toast" hidden></div>
+<script src="/admin/ui/app.js"></script>
+</body></html>`
+
+export const PANEL_CSS = `
+:root{--bg:#f6f7f9;--fg:#1d2330;--muted:#6b7280;--line:#e3e6eb;--card:#fff;--accent:#c2410c;--ok:#15803d;--warn:#b45309;--err:#b91c1c;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e5e7eb;--muted:#9ca3af;--line:#2a2f37;--card:#181c22}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg)}
+header{display:flex;gap:1.5rem;align-items:center;padding:.6rem 1.2rem;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header strong{color:var(--accent)}nav{display:flex;gap:1rem;flex-wrap:wrap;flex:1}
+nav a{color:var(--muted);text-decoration:none}nav a.active{color:var(--fg);font-weight:600}
+main{padding:1.2rem;max-width:1400px;margin:0 auto}
+h1{font-size:1.3rem;margin:.2rem 0 1rem}h2{font-size:1.05rem;margin:1.4rem 0 .6rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:1rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.8rem}
+.stat .v{font-size:1.6rem;font-weight:600}.stat .k{color:var(--muted);font-size:.85rem}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{text-align:left;padding:.4rem .6rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.03em}
+tr.click{cursor:pointer}tr.click:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+td.mono,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.82rem}
+td.wrap{max-width:420px;word-break:break-word}
+.filters{display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-bottom:.8rem}
+label{display:flex;flex-direction:column;gap:.2rem;font-size:.8rem;color:var(--muted)}
+input,select,button{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+button{cursor:pointer;background:var(--accent);color:#fff;border-color:var(--accent)}
+button.secondary{background:var(--card);color:var(--fg);border-color:var(--line)}
+button.danger{background:var(--err);border-color:var(--err)}
+button.link{background:none;border:none;color:var(--muted);padding:0}
+.badge{display:inline-block;padding:0 .45rem;border-radius:99px;font-size:.78rem;border:1px solid currentColor}
+.l-info,.s-delivered,.s-active{color:var(--ok)}.l-warn,.s-queued,.s-paused{color:var(--warn)}
+.l-error,.s-bounced,.s-suspended{color:var(--err)}.s-suppressed,.s-canceled{color:var(--muted)}
+.muted{color:var(--muted)}label.row{flex-direction:row;color:var(--fg)}.error{color:var(--err)}.row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
+.more{margin-top:.8rem}
+#toast{position:fixed;bottom:1rem;right:1rem;background:var(--fg);color:var(--bg);padding:.6rem 1rem;border-radius:8px;max-width:480px}
+.login{display:grid;place-items:center;min-height:100vh}.login-card{display:flex;flex-direction:column;gap:.8rem;width:320px}
+.secret{padding:.6rem;border:1px dashed var(--warn);border-radius:6px;word-break:break-all}
+`
+
+export const PANEL_JS = `'use strict'
+const $main = document.getElementById('main')
+const LEVELS = ['info', 'warn', 'error']
+const CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'system']
+const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled']
+let appsCache = null
+let liveTimer = null
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (k === 'class') el.className = v
+    else el.setAttribute(k, v === true ? '' : String(v))
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)))
+  }
+  return el
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast')
+  t.textContent = msg
+  t.hidden = false
+  clearTimeout(toast.timer)
+  toast.timer = setTimeout(() => { t.hidden = true }, 5000)
+}
+
+async function api(method, path, body) {
+  const res = await fetch('/admin' + path, {
+    method,
+    credentials: 'same-origin',
+    headers: { 'x-biramail-ui': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (res.status === 401) { location.href = '/admin/ui/login'; throw new Error('oturum bitti') }
+  if (res.status === 204) return null
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const e = data.error || {}
+    const msg = (e.message || res.statusText) + (e.details ? ': ' + e.details.map((d) => d.path + ' ' + d.message).join(', ') : '')
+    toast('Hata: ' + msg)
+    throw new Error(msg)
+  }
+  return data
+}
+
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('tr-TR', { hour12: false }) : ''
+const fmtBytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'
+const badge = (text, cls) => h('span', { class: 'badge ' + cls }, text)
+const qs = (o) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== '' && v !== undefined && v !== null) p.set(k, v); const s = p.toString(); return s ? '?' + s : '' }
+
+async function apps() {
+  if (!appsCache) appsCache = (await api('GET', '/apps')).apps
+  return appsCache
+}
+const appSlug = (id) => (appsCache || []).find((a) => a.id === id)?.slug || (id ? id.slice(0, 8) : '')
+
+function appSelect(value, onchange) {
+  const sel = h('select', { onchange }, h('option', { value: '' }, 'Tüm uygulamalar'))
+  for (const a of appsCache || []) sel.append(h('option', { value: a.id, selected: a.id === value }, a.slug))
+  return sel
+}
+
+function table(headers, rows) {
+  return h('table', {}, h('thead', {}, h('tr', {}, headers.map((x) => h('th', {}, x)))), h('tbody', {}, rows))
+}
+
+function stat(k, v) { return h('div', { class: 'card stat' }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k)) }
+
+// ---------------------------------------------------------------- pages
+
+async function pageOverview() {
+  const [o, errors] = await Promise.all([api('GET', '/overview'), api('GET', '/logs?level=warn&limit=15')])
+  await apps()
+  const out = o.outbound_24h
+  $main.replaceChildren(
+    h('h1', {}, 'Genel bakış'),
+    h('div', { class: 'grid' },
+      stat('Uygulama', o.apps.total + (o.apps.suspended ? ' (' + o.apps.suspended + ' askıda)' : '')),
+      stat('Gönderimi duraklatılmış', o.apps.sending_paused),
+      stat('Hesap', o.accounts),
+      stat('Saklanan mesaj', o.messages.count + ' · ' + fmtBytes(o.messages.bytes)),
+      stat('Kuyrukta bekleyen', o.outbound_queued),
+      stat('24s teslim edilen', out.delivered || 0),
+      stat('24s bounce', out.bounced || 0),
+      stat('Engel listesi', o.suppressions),
+      stat('24s uyarı / hata', (o.logs_24h.warn || 0) + ' / ' + (o.logs_24h.error || 0)),
+    ),
+    h('h2', {}, 'Son uyarı ve hatalar'),
+    errors.events.length ? logTable(errors.events) : h('p', { class: 'muted' }, 'Son kayıtlarda uyarı veya hata yok.'),
+  )
+}
+
+async function pageApps() {
+  appsCache = null
+  const list = await apps()
+  const slug = h('input', { placeholder: 'slug', required: true, pattern: '[a-z0-9-]+' })
+  const name = h('input', { placeholder: 'Ad', required: true })
+  $main.replaceChildren(
+    h('h1', {}, 'Uygulamalar'),
+    h('form', { class: 'filters', onsubmit: async (e) => {
+      e.preventDefault()
+      const r = await api('POST', '/apps', { slug: slug.value.trim(), name: name.value.trim() })
+      appsCache = null
+      location.hash = '#/apps/' + r.app.id
+    } }, h('label', {}, 'Yeni uygulama', slug), h('label', {}, ' ', name), h('button', {}, 'Oluştur')),
+    table(['Slug', 'Ad', 'Alan adı', 'Durum', 'Günlük limit', 'Oluşturma'], list.map((a) =>
+      h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + a.id } },
+        h('td', {}, a.slug), h('td', {}, a.name), h('td', { class: 'mono' }, a.mail_domain),
+        h('td', {}, badge(a.status, 's-' + a.status), ' ', a.sending_paused ? badge('gönderim duraklatıldı', 's-paused') : ''),
+        h('td', {}, a.daily_send_limit), h('td', {}, fmtTime(a.created_at))))),
+  )
+}
+
+async function pageApp(id) {
+  const [{ app: a }, { api_keys: keys }, { records }] = await Promise.all([
+    api('GET', '/apps/' + id), api('GET', '/apps/' + id + '/keys'), api('GET', '/apps/' + id + '/dns'),
+  ])
+  await apps()
+  const reload = () => pageApp(id)
+  const limit = h('input', { type: 'number', min: 0, value: a.daily_send_limit })
+  const keyName = h('input', { placeholder: 'Anahtar adı', required: true })
+  const secret = h('div')
+  $main.replaceChildren(
+    h('h1', {}, a.name + ' ', h('span', { class: 'muted mono' }, a.mail_domain)),
+    h('div', { class: 'row card' },
+      badge(a.status, 's-' + a.status),
+      a.sending_paused ? badge('gönderim duraklatıldı: ' + (a.sending_paused_reason || ''), 's-paused') : '',
+      h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { status: a.status === 'active' ? 'suspended' : 'active' }); appsCache = null; reload() } }, a.status === 'active' ? 'Askıya al' : 'Etkinleştir'),
+      a.sending_paused
+        ? h('button', { class: 'secondary', onclick: async () => { await api('POST', '/apps/' + id + '/resume'); reload() } }, 'Gönderimi sürdür')
+        : h('button', { class: 'secondary', onclick: async () => { const reason = prompt('Duraklatma nedeni?') || undefined; await api('POST', '/apps/' + id + '/pause', { reason }); reload() } }, 'Gönderimi duraklat'),
+      h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); await api('PATCH', '/apps/' + id, { daily_send_limit: Number(limit.value) }); toast('Limit kaydedildi'); reload() } },
+        h('label', {}, 'Günlük gönderim limiti', limit), h('button', {}, 'Kaydet')),
+      h('a', { href: '#/accounts?app_id=' + id }, 'Hesaplar'),
+      h('a', { href: '#/outbound?app_id=' + id }, 'Giden'),
+      h('a', { href: '#/logs?app_id=' + id }, 'Loglar'),
+    ),
+    h('h2', {}, 'API anahtarları'),
+    h('form', { class: 'filters', onsubmit: async (e) => {
+      e.preventDefault()
+      const r = await api('POST', '/apps/' + id + '/keys', { name: keyName.value.trim() })
+      await reload()
+      document.getElementById('secret').replaceChildren(h('div', { class: 'secret mono' }, 'Yeni anahtar (bir kez gösterilir): ' + r.api_key.key))
+    } }, h('label', {}, 'Yeni anahtar', keyName), h('button', {}, 'Oluştur')),
+    h('div', { id: 'secret' }, secret),
+    table(['Ad', 'Önek', 'Son kullanım', 'Durum', ''], keys.map((k) => h('tr', {},
+      h('td', {}, k.name), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
+      h('td', {}, k.revoked_at ? badge('iptal ' + fmtTime(k.revoked_at), 's-canceled') : badge('aktif', 's-active')),
+      h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + ' anahtarı iptal edilsin mi?')) return; await api('DELETE', '/apps/' + id + '/keys/' + k.id); reload() } }, 'İptal et'))))),
+    h('h2', {}, 'DNS kayıtları'),
+    table(['Tür', 'Ad', 'Değer'], records.map((r) => h('tr', {},
+      h('td', {}, r.type), h('td', { class: 'mono' }, r.name), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
+  )
+}
+
+async function pageAccounts(params) {
+  await apps()
+  const f = { app_id: params.get('app_id') || '', q: params.get('q') || '' }
+  const go = () => { location.hash = '#/accounts' + qs(f) }
+  const q = h('input', { value: f.q, placeholder: 'adres ara' })
+  const { accounts } = await api('GET', '/accounts' + qs(f))
+  $main.replaceChildren(
+    h('h1', {}, 'Hesaplar'),
+    h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
+      h('label', {}, 'Uygulama', appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
+      h('label', {}, 'Ara', q), h('button', {}, 'Filtrele')),
+    table(['Adres', 'Uygulama', 'Görünen ad', 'Mesaj', 'Yönlendirme', 'Oluşturma'], accounts.map((a) => h('tr', {},
+      h('td', { class: 'mono' }, a.address), h('td', {}, a.app_slug), h('td', {}, a.display_name || ''),
+      h('td', {}, a.messages),
+      h('td', { class: 'mono wrap' }, a.forward_to.length ? a.forward_to.join(', ') + (a.forward_keep_copy ? '' : ' (kopya yok)') : ''),
+      h('td', {}, fmtTime(a.created_at))))),
+    accounts.length === 0 ? h('p', { class: 'muted' }, 'Hesap yok.') : '',
+  )
+}
+
+async function pageOutbound(params) {
+  await apps()
+  const f = { app_id: params.get('app_id') || '', status: params.get('status') || '', q: params.get('q') || '' }
+  const go = () => { location.hash = '#/outbound' + qs(f) }
+  const q = h('input', { value: f.q, placeholder: 'adres veya konu' })
+  const status = h('select', { onchange: (e) => { f.status = e.target.value; go() } }, h('option', { value: '' }, 'Hepsi'), STATUSES.map((s) => h('option', { value: s, selected: s === f.status }, s)))
+  const body = h('tbody')
+  const more = h('button', { class: 'secondary more', hidden: true }, 'Daha fazla')
+  let before = null
+  const load = async () => {
+    const r = await api('GET', '/outbound' + qs({ ...f, before }))
+    for (const o of r.outbound) {
+      body.append(h('tr', {},
+        h('td', {}, fmtTime(o.created_at)), h('td', {}, o.app_slug), h('td', { class: 'mono' }, o.from),
+        h('td', { class: 'mono' }, o.to), h('td', { class: 'wrap' }, o.subject || ''),
+        h('td', {}, badge(o.status, 's-' + o.status), o.attempts ? h('div', { class: 'muted' }, o.attempts + ' deneme') : ''),
+        h('td', { class: 'mono wrap' }, o.last_response || '', o.status === 'queued' ? h('div', { class: 'muted' }, 'sonraki: ' + fmtTime(o.next_attempt_at)) : '', o.mx ? h('div', { class: 'muted' }, 'MX ' + o.mx) : '')))
+    }
+    before = r.next_before
+    more.hidden = !before
+  }
+  more.onclick = load
+  $main.replaceChildren(
+    h('h1', {}, 'Giden kuyruk'),
+    h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
+      h('label', {}, 'Uygulama', appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
+      h('label', {}, 'Durum', status), h('label', {}, 'Ara', q), h('button', {}, 'Filtrele')),
+    h('table', {}, h('thead', {}, h('tr', {}, ['Zaman', 'Uygulama', 'Gönderen', 'Alıcı', 'Konu', 'Durum', 'Son yanıt'].map((x) => h('th', {}, x)))), body),
+    more,
+  )
+  await load()
+}
+
+async function pageSuppressions(params) {
+  await apps()
+  const f = { app_id: params.get('app_id') || '', q: params.get('q') || '' }
+  const go = () => { location.hash = '#/suppressions' + qs(f) }
+  const q = h('input', { value: f.q, placeholder: 'adres ara' })
+  const { suppressions } = await api('GET', '/suppressions' + qs(f))
+  $main.replaceChildren(
+    h('h1', {}, 'Engel listesi'),
+    h('p', { class: 'muted' }, 'Bu adreslere ilgili uygulamadan mail gönderilmez (hard bounce, şikayet, abonelikten çıkma).'),
+    h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
+      h('label', {}, 'Uygulama', appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
+      h('label', {}, 'Ara', q), h('button', {}, 'Filtrele')),
+    table(['Adres', 'Uygulama', 'Neden', 'Ayrıntı', 'Zaman', ''], suppressions.map((s) => h('tr', {},
+      h('td', { class: 'mono' }, s.address), h('td', {}, s.app_slug), h('td', {}, s.reason),
+      h('td', { class: 'mono wrap' }, s.detail || ''), h('td', {}, fmtTime(s.created_at)),
+      h('td', {}, h('button', { class: 'danger', onclick: async () => {
+        if (!confirm(s.address + ' engel listesinden çıkarılsın mı?')) return
+        await api('DELETE', '/suppressions/' + s.app_id + '/' + encodeURIComponent(s.address))
+        pageSuppressions(params)
+      } }, 'Kaldır'))))),
+    suppressions.length === 0 ? h('p', { class: 'muted' }, 'Liste boş.') : '',
+  )
+}
+
+function logRow(e) {
+  const fields = Object.keys(e.fields || {}).length ? JSON.stringify(e.fields, null, 1) : ''
+  const short = fields.replace(/\\s+/g, ' ').slice(0, 160)
+  const detail = h('pre', { class: 'mono', hidden: true }, fields)
+  return h('tr', { class: 'click', onclick: () => { detail.hidden = !detail.hidden } },
+    h('td', { class: 'mono' }, fmtTime(e.time)),
+    h('td', {}, badge(e.level, 'l-' + e.level)),
+    h('td', {}, e.category),
+    h('td', {}, e.app_id ? appSlug(e.app_id) : ''),
+    h('td', { class: 'wrap' }, e.message, h('div', { class: 'muted mono' }, short), detail))
+}
+
+function logTable(events, tbody) {
+  const body = tbody || h('tbody')
+  for (const e of events) body.append(logRow(e))
+  return tbody ? body : h('table', {}, h('thead', {}, h('tr', {}, ['Zaman', 'Seviye', 'Kategori', 'Uygulama', 'Olay'].map((x) => h('th', {}, x)))), body)
+}
+
+async function pageLogs(params) {
+  await apps()
+  const f = {
+    level: params.get('level') || '', category: params.get('category') || '', app_id: params.get('app_id') || '',
+    account_id: params.get('account_id') || '', q: params.get('q') || '', since: params.get('since') || '', until: params.get('until') || '',
+  }
+  const go = () => { location.hash = '#/logs' + qs(f) }
+  const q = h('input', { value: f.q, placeholder: 'metin, adres, IP…' })
+  const level = h('select', { onchange: (e) => { f.level = e.target.value; go() } }, h('option', { value: '' }, 'Hepsi'), LEVELS.map((l) => h('option', { value: l, selected: l === f.level }, l + '+')))
+  const chosen = new Set(f.category ? f.category.split(',') : [])
+  const cats = h('div', { class: 'row' }, CATEGORIES.map((c) => h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: chosen.has(c), onchange: (e) => {
+    if (e.target.checked) chosen.add(c); else chosen.delete(c)
+    f.category = [...chosen].join(','); go()
+  } }), c)))
+  const toLocal = (iso) => iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
+  const since = h('input', { type: 'datetime-local', value: toLocal(f.since) })
+  const until = h('input', { type: 'datetime-local', value: toLocal(f.until) })
+  const live = h('input', { type: 'checkbox' })
+  const body = h('tbody')
+  const more = h('button', { class: 'secondary more', hidden: true }, 'Daha eski')
+  let before = null
+  let newest = 0
+  const load = async () => {
+    const r = await api('GET', '/logs' + qs({ ...f, before }))
+    if (!before && r.events[0]) newest = r.events[0].id
+    logTable(r.events, body)
+    before = r.next_before
+    more.hidden = !before
+    if (!body.children.length) body.append(h('tr', {}, h('td', { colspan: 5, class: 'muted' }, 'Kayıt yok.')))
+  }
+  const tail = async () => {
+    if (!document.body.contains(body)) { clearInterval(liveTimer); liveTimer = null; return }
+    const r = await api('GET', '/logs' + qs({ ...f, until: '', before: '', after: newest, limit: 200 }))
+    for (const e of r.events) { body.prepend(logRow(e)); newest = e.id }
+  }
+  live.onchange = () => {
+    clearInterval(liveTimer); liveTimer = null
+    if (live.checked) liveTimer = setInterval(() => tail().catch(() => {}), 3000)
+  }
+  more.onclick = load
+  $main.replaceChildren(
+    h('h1', {}, 'Loglar'),
+    h('form', { class: 'filters', onsubmit: (e) => {
+      e.preventDefault()
+      f.q = q.value.trim()
+      f.since = since.value ? new Date(since.value).toISOString() : ''
+      f.until = until.value ? new Date(until.value).toISOString() : ''
+      go()
+    } },
+      h('label', {}, 'Seviye', level),
+      h('label', {}, 'Uygulama', appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
+      h('label', {}, 'Ara', q), h('label', {}, 'Başlangıç', since), h('label', {}, 'Bitiş', until),
+      h('button', {}, 'Filtrele'),
+      h('label', { class: 'row' }, live, 'Canlı'),
+    ),
+    h('div', { class: 'filters' }, h('span', { class: 'muted' }, 'Kategori:'), cats),
+    f.account_id ? h('p', { class: 'muted' }, 'Hesap: ' + f.account_id) : '',
+    h('table', {}, h('thead', {}, h('tr', {}, ['Zaman', 'Seviye', 'Kategori', 'Uygulama', 'Olay'].map((x) => h('th', {}, x)))), body),
+    more,
+  )
+  await load()
+}
+
+// ---------------------------------------------------------------- router
+
+async function route() {
+  clearInterval(liveTimer); liveTimer = null
+  const [path, query] = (location.hash.slice(1) || '/').split('?')
+  const params = new URLSearchParams(query || '')
+  const parts = path.split('/').filter(Boolean)
+  for (const a of document.querySelectorAll('#nav a')) {
+    const target = a.getAttribute('href').slice(2)
+    a.classList.toggle('active', target === (parts[0] || ''))
+  }
+  $main.replaceChildren(h('p', { class: 'muted' }, 'Yükleniyor…'))
+  try {
+    if (parts[0] === 'apps' && parts[1]) await pageApp(parts[1])
+    else if (parts[0] === 'apps') await pageApps()
+    else if (parts[0] === 'accounts') await pageAccounts(params)
+    else if (parts[0] === 'outbound') await pageOutbound(params)
+    else if (parts[0] === 'suppressions') await pageSuppressions(params)
+    else if (parts[0] === 'logs') await pageLogs(params)
+    else await pageOverview()
+  } catch (err) {
+    $main.replaceChildren(h('p', { class: 'error' }, 'Yüklenemedi: ' + err.message))
+  }
+}
+window.addEventListener('hashchange', route)
+route()
+`

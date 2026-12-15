@@ -20,6 +20,8 @@ export interface SpamCheckInput {
   queueId: string
   /** Our host name, used by Rspamd in its own results. */
   mta: string
+  /** Authenticated sender: marks the scan as outbound (Rspamd skips inbound-only checks). */
+  user?: string
 }
 
 export type SpamVerdict =
@@ -54,6 +56,7 @@ export class RspamdClient implements SpamChecker {
       'MTA-Name': input.mta,
       'Content-Type': 'message/rfc822',
     })
+    if (input.user) headers.set('User', input.user)
     for (const r of input.rcpt) headers.append('Rcpt', r)
     const res = await this.fetchFn(this.url, {
       method: 'POST',

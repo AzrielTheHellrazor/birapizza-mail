@@ -106,12 +106,42 @@ export function isRateLimitReply(response: string): boolean {
 }
 
 /**
+ * A reply that says the receiver refuses us because of our IP or domain reputation (a blocklist
+ * hit, "unsolicited mail", Microsoft's banned-IP codes). Not the recipient's fault: never
+ * suppress the address for it, but stop hammering that receiver and alert.
+ */
+export function isBlockReply(response: string): boolean {
+  if (
+    /\b(spamhaus|spamcop|barracuda|sorbs|uceprotect|s3140|s3150)\b/i.test(response) &&
+    /^5/.test(response)
+  )
+    return true
+  if (/\b5\.7\.(511|606|750)\b/.test(response)) return true
+  return (
+    /^5\d\d\b/.test(response) &&
+    /\b5\.7\.\d+\b/.test(response) &&
+    /(block|blacklist|listed|reputation|unsolicited|spam|banned|poor)/i.test(response)
+  )
+}
+
+/**
+ * What a throttle pause applies to: a big provider as a whole (they rate-limit per sending IP
+ * across all their domains), any other receiver per recipient domain.
+ */
+export function pauseKey(provider: Provider, domain: string): string {
+  return provider === 'other' ? `domain:${domain.toLowerCase()}` : provider
+}
+
+/** What `Throttle.report` saw in a session's replies. */
+export type ReplySignal = 'blocked' | 'rate_limited' | null
+
+/**
  * Decides whether a delivery to a provider may start now. Counts come from the database (so they
  * survive restarts); connection slots and pauses are per process, which is fine for one worker.
  */
 export class Throttle {
   private readonly active = new Map<Provider, number>()
-  private readonly paused = new Map<Provider, { until: number; lastMs: number }>()
+  private readonly paused = new Map<string, { until: number; lastMs: number }>()
   readonly o: ThrottleOptions
 
   constructor(
@@ -121,13 +151,15 @@ export class Throttle {
     this.o = { ...DEFAULT_THROTTLE, ...opts }
   }
 
-  async acquire(provider: Provider, now: Date): Promise<Admission> {
-    const pause = this.paused.get(provider)
+  async acquire(provider: Provider, now: Date, domain = ''): Promise<Admission> {
+    const key = pauseKey(provider, domain)
+    const pause = this.paused.get(key)
     if (pause && pause.until > now.getTime()) {
+      const who = provider === 'other' ? domain : provider
       return {
         ok: false,
         retryAt: new Date(pause.until),
-        reason: `${provider} paused after rate limit`,
+        reason: `${who} paused after rate limit or block`,
       }
     }
     const cap = dailyCap(this.o.schedule, this.o.warmupStart, now)
@@ -172,15 +204,25 @@ export class Throttle {
     }
   }
 
-  /** Call with the replies of a session: pauses the provider on rate-limit signals. */
-  report(provider: Provider, responses: string[], now: Date) {
-    if (responses.some(isRateLimitReply)) {
-      const prev = this.paused.get(provider)
-      const ms = prev ? Math.min(prev.lastMs * 2, this.o.maxPauseMs) : this.o.pauseMs
-      this.paused.set(provider, { until: now.getTime() + ms, lastMs: ms })
-    } else if (responses.length > 0) {
-      this.paused.delete(provider)
+  /**
+   * Call with the replies of a session. A rate-limit reply pauses the provider (or, for small
+   * receivers, the recipient domain) with doubling back-off; a reputation block pauses it for
+   * the longest back-off at once.
+   */
+  report(provider: Provider, responses: string[], now: Date, domain = ''): ReplySignal {
+    const key = pauseKey(provider, domain)
+    if (responses.some(isBlockReply)) {
+      this.paused.set(key, { until: now.getTime() + this.o.maxPauseMs, lastMs: this.o.maxPauseMs })
+      return 'blocked'
     }
+    if (responses.some(isRateLimitReply)) {
+      const prev = this.paused.get(key)
+      const ms = prev ? Math.min(prev.lastMs * 2, this.o.maxPauseMs) : this.o.pauseMs
+      this.paused.set(key, { until: now.getTime() + ms, lastMs: ms })
+      return 'rate_limited'
+    }
+    if (responses.length > 0) this.paused.delete(key)
+    return null
   }
 
   /** Delivery attempts (delivered, bounced, deferred) since `since`, optionally to one provider. */

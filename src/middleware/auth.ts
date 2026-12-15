@@ -1,4 +1,6 @@
+import { getCookie } from 'hono/cookie'
 import { createMiddleware } from 'hono/factory'
+import { ADMIN_COOKIE, ADMIN_UI_HEADER, type AdminSessions } from '../admin/session.js'
 import { parseApiKey } from '../lib/api-key.js'
 import { safeEqual, sha256Hex } from '../lib/crypto.js'
 import { forbidden, unauthorized } from '../lib/errors.js'
@@ -15,12 +17,21 @@ function bearerToken(header: string | undefined): string | null {
   return token
 }
 
-/** Guards operator-only routes with the static ADMIN_TOKEN. */
-export function adminAuth(adminToken: string) {
+/**
+ * Guards operator-only routes with the static ADMIN_TOKEN, or with an admin panel session
+ * cookie. Cookie-authenticated requests must carry the panel's header (no cross-site forms).
+ */
+export function adminAuth(adminToken: string, sessions?: AdminSessions) {
   return createMiddleware<AppEnv>(async (c, next) => {
     const token = bearerToken(c.req.header('authorization'))
-    if (!token || !safeEqual(token, adminToken)) throw unauthorized()
-    await next()
+    if (token) {
+      if (!safeEqual(token, adminToken)) throw unauthorized()
+      return next()
+    }
+    if (sessions?.verify(getCookie(c, ADMIN_COOKIE)) && c.req.header(ADMIN_UI_HEADER) === '1') {
+      return next()
+    }
+    throw unauthorized()
   })
 }
 

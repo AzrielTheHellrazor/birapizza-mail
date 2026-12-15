@@ -11,7 +11,11 @@ import {
 } from '../db/schema.js'
 import { sha256Hex } from '../lib/crypto.js'
 import { ApiError, notFound } from '../lib/errors.js'
+import type { OutboundQueue } from '../outbound/queue.js'
+import { type Language, render } from '../templates/index.js'
+import { sendSecret } from '../templates/send.js'
 import type { AccountService } from './accounts.js'
+import type { EmailService } from './emails.js'
 
 /** Crockford base32: no I, L, O, U, so codes survive being read out or typed by hand. */
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -58,6 +62,19 @@ export interface CreateInviteInput {
   localPart?: string | null
   maxUses?: number
   expiresAt?: Date | null
+  /** Also mail the code with the `invite` template. */
+  send?: {
+    email: string
+    signupUrl?: string
+    inviter?: string
+    language?: Language
+    from?: string
+  }
+}
+
+export interface InviteMailer {
+  emails: EmailService
+  queue: OutboundQueue
 }
 
 /** Invite codes of one app; `redeem` is the only method that is not tenant-scoped. */
@@ -65,10 +82,23 @@ export class InviteService {
   constructor(
     private readonly db: Db,
     private readonly accounts: AccountService,
+    private readonly mailer?: InviteMailer,
   ) {}
 
-  async create(app: App, input: CreateInviteInput): Promise<{ invite: InviteCode; code: string }> {
+  async create(
+    app: App,
+    input: CreateInviteInput,
+  ): Promise<{ invite: InviteCode; code: string; emailId?: string }> {
     const code = generateInviteCode()
+    const send = input.send
+    // Render first so bad variables fail before anything is stored.
+    const rendered = send
+      ? render(
+          'invite',
+          { code, signup_url: send.signupUrl, inviter: send.inviter },
+          { language: send.language, appName: app.name },
+        )
+      : null
     const [invite] = await this.db
       .insert(inviteCodes)
       .values({
@@ -82,7 +112,21 @@ export class InviteService {
       })
       .returning()
     if (!invite) throw new Error('insert returned no row')
-    return { invite, code }
+    if (!send || !rendered) return { invite, code }
+    if (!this.mailer) throw new Error('InviteService has no mailer')
+    try {
+      const message = await sendSecret(this.mailer.emails, this.mailer.queue, app, {
+        from: send.from,
+        to: send.email,
+        rendered,
+        category: 'invite',
+      })
+      return { invite, code, emailId: message.id }
+    } catch (err) {
+      // An invite nobody received is useless: drop it so the app can simply retry.
+      await this.db.delete(inviteCodes).where(eq(inviteCodes.id, invite.id))
+      throw err
+    }
   }
 
   list(app: App): Promise<InviteCode[]> {

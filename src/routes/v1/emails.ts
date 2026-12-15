@@ -7,6 +7,7 @@ import { ApiError } from '../../lib/errors.js'
 import { withIdempotency } from '../../lib/idempotency.js'
 import { parseWith } from '../../lib/validation.js'
 import { batchEmailSchema, type EmailService, sendEmailSchema } from '../../services/emails.js'
+import { withTemplates } from '../../templates/expand.js'
 import type { AppEnv } from '../../types.js'
 
 const ListQuery = z.object({
@@ -61,13 +62,13 @@ export function v1EmailRoutes(emails: EmailService, db: Db, maxMessageBytes: num
 
   return new Hono<AppEnv>()
     .post('/', limit, (c) =>
-      idempotent(c, sendEmailSchema, async (input) => {
+      idempotent(c, withTemplates(sendEmailSchema, c.get('app').name), async (input) => {
         const message = await emails.send(c.get('app'), input)
         return { status: 200, body: { id: message.id } }
       }),
     )
     .post('/batch', limit, (c) =>
-      idempotent(c, batchEmailSchema, async (inputs) => {
+      idempotent(c, withTemplates(batchEmailSchema, c.get('app').name, true), async (inputs) => {
         const sent = await emails.sendBatch(c.get('app'), inputs)
         return { status: 200, body: { data: sent.map((m) => ({ id: m.id })) } }
       }),

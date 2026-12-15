@@ -56,7 +56,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET/PATCH/DELETE | `/v1/webhooks/:id` | app anahtarı | Detay, `{ url?, events?, enabled? }`, sil |
 | POST | `/v1/webhooks/:id/rotate-secret` | app anahtarı | Yeni imza anahtarı |
 | GET | `/v1/webhooks/:id/deliveries?limit=` | app anahtarı | Son gönderimler, durum ve hata ile |
-| POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at? }` → `code` bir kez döner |
+| POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at?, send? }` → `code` bir kez döner |
 | GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
 | GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
 | POST | `/v1/signup` | yok (davet kodu) | Kodla hesap aç `{ code, local_part?, password, display_name? }` |
@@ -64,6 +64,8 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/domains`, `/v1/domains/:id` | app anahtarı | Alan adları, durum ve DNS kayıtları |
 | POST | `/v1/domains/:id/verify` | app anahtarı | DNS'i kontrol et; TXT doğruysa alan adı açılır |
 | DELETE | `/v1/domains/:id` | app anahtarı | Alan adını kaldır (üzerinde hesap yoksa) |
+| GET | `/v1/templates` | app anahtarı | Hazır şablonlar ve değişkenleri |
+| POST | `/v1/templates/:name/preview` | app anahtarı | Şablonu dene `{ variables, language? }` → `{ subject, html, text }` |
 | POST | `/v1/magic-links` | app anahtarı | Kullanıcıya giriş linki yolla `{ email, redirect_url, from?, language?, expires_in_minutes?, metadata?, subject?, text?, html? }` |
 | POST | `/v1/magic-links/verify` | app anahtarı | Linkteki token'ı tek seferlik doğrula `{ token }` → `{ email, metadata }` |
 
@@ -105,6 +107,33 @@ kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak s
 - Aynı istemciden 15 dakikada 10 geçersiz kod denemesinden sonra `429` (istemci IP'si Traefik'in
   eklediği son `X-Forwarded-For` değeri).
 
+### Hazır şablonlar
+
+`POST /v1/emails` (ve `/batch`) `html`/`text` yerine bir şablon alabilir:
+
+```json
+{
+  "from": "no-reply@shop.mail.bira.pizza",
+  "to": "ayse@example.com",
+  "template": { "name": "verification_code", "variables": { "code": "482913", "expires_in_minutes": 10 }, "language": "tr" }
+}
+```
+
+| Şablon | Değişkenler |
+|---|---|
+| `verify_email` | `link`, `expires_in_minutes?` |
+| `verification_code` | `code` (4-10 harf/rakam), `expires_in_minutes?` |
+| `password_reset` | `link`, `expires_in_minutes?` |
+| `magic_link` | `link`, `expires_in_minutes?` |
+| `invite` | `code`, `signup_url?`, `inviter?` |
+| `notice` | `title`, `message`, `action_url?`, `action_label?` |
+
+Dil `tr` (varsayılan) veya `en`. Konu şablondan gelir, istekte `subject` verilirse o kullanılır. Başlıkta
+app'in adı görünür. Değişkenler HTML'de kaçışlanır, linkler yalnızca http(s) olabilir. Magic link
+maili `magic_link` şablonunu kullanır; `POST /v1/invites` içinde
+`send: { email, signup_url?, inviter?, language?, from? }` verilirse kod `invite` şablonuyla mail
+atılır (gönderilemezse davet kaydedilmez). Bu iki mail sır taşıdığı için Sent klasörüne kopyalanmaz.
+
 ### Magic link (uygulamaların kullanıcıları için)
 
 Uygulama kendi kullanıcısına şifresiz giriş linki yollatır; token üretimi, saklama, süre ve tek
@@ -112,8 +141,8 @@ kullanım servisin işidir:
 
 1. `POST /v1/magic-links { email, redirect_url }`. Servis 256 bitlik bir token üretir, sadece hash'ini
    saklar ve `redirect_url?token=...` linkini `no-reply@<uygulama alan adı>` adresinden (ya da `from`)
-   mailler. Varsayılan metin Türkçe (`language: "en"` İngilizce); `subject`/`text`/`html` ile kendi
-   şablonunu verebilirsin, linkin yeri `{{link}}`. Mail hiçbir klasöre kopyalanmaz.
+   `magic_link` şablonuyla mailler (`language: "en"` İngilizce); `subject`/`text`/`html` ile kendi
+   metnini verebilirsin, linkin yeri `{{link}}`. Mail hiçbir klasöre kopyalanmaz.
 2. Kullanıcı linke tıklar, uygulama token'ı alıp `POST /v1/magic-links/verify { token }` çağırır.
    Cevap `email` ve oluştururken verilen `metadata` olur; token tekrar kullanılamaz.
 
@@ -149,7 +178,8 @@ kullanım servisin işidir:
 - `Idempotency-Key` başlığı (1-256 karakter, 24 saat saklanır): aynı anahtar ve aynı gövdeyle tekrar
   gelen istek ilk yanıtı döndürür (`Idempotent-Replayed: true`), ikinci kez göndermez. Aynı anahtar başka
   gövdeyle `422`, ilk istek sürerken `409` alır. Başarısız istek anahtarı serbest bırakır.
-- Günlük gönderim limiti aşılırsa `429 daily_limit_reached`; batch'te limit tüm liste için baştan
+- Günlük gönderim limiti alıcı sayısıyla ölçülür (500 alıcılı tek mail 500 sayılır); aşılırsa
+  `429 daily_limit_reached`; batch'te limit tüm liste için baştan
   kontrol edilir ve liste ya tamamen kabul edilir ya hiç.
 - `last_event`: `queued`, `scheduled`, `delivered`, `deferred`, `bounced`, `suppressed`, `canceled`.
 
@@ -311,10 +341,73 @@ Değerler Batu'nun onayladığı ısınma planından (15 Aralık 2026) gelir ve 
 Tavan dolunca mail düşürülmez, kuyrukta bekler; bu bekleme deneme sayılmaz (deneme sayısı ve olay kaydı artmaz).
 Bir sağlayıcı `421` veya `4.7.x` (Gmail 4.7.28, Microsoft S3150) dönerse o sağlayıcıya
 gönderim 15 dakika durur, tekrarında süre iki katına çıkar (en çok 4 saat); başarılı bir teslim
-duraklamayı sıfırlar.
+duraklamayı sıfırlar. Gmail, Microsoft ve Yahoo dışındaki alıcılarda duraklama yalnızca o alıcı
+alan adına uygulanır.
+
+### Giden spam koruması
+
+Tek gönderim IP'sinin karalisteye girmemesi için (Batu'nun kararları, 15 Aralık 2026):
+
+- **Engel cevapları:** alıcı sunucu itibar nedeniyle reddederse (`5.7.x` + "blocked/listed/spam",
+  Spamhaus, Microsoft S3140, 5.7.511 ...) o sağlayıcıya/alan adına gönderim en uzun süre (4 saat)
+  durur, ntfy uyarısı gider. Adres suppression'a alınmaz (suç alıcıda değil).
+- **Soft bounce:** bir adrese 30 günde 3 kez kalıcı olmayan sebeple teslim edilemezse
+  (süre doldu, kutu dolu ...) adres `soft_bounce` olarak suppression'a girer.
+- **Otomatik durdurma:** 5 dakikada bir her app'in son 24 saati incelenir. En az
+  `GUARD_MIN_SAMPLE` (20) denemede bounce oranı `GUARD_MAX_BOUNCE_RATE` (%5) veya şikâyet oranı
+  `GUARD_MAX_COMPLAINT_RATE` (%0.1) aşılırsa app'in gönderimi durur: kuyruktaki mail bekler, yeni
+  mail `403 sending_paused` alır, acil ntfy uyarısı gider. Karaliste kaynaklı bounce'lar sayılmaz.
+  Yalnızca admin açar: `POST /admin/apps/:id/resume` (elle durdurmak: `POST /admin/apps/:id/pause`
+  `{ "reason": "..." }`). Açıldıktan sonra eski olaylar tekrar sayılmaz.
+- **Ani hacim artışı:** bir app/hesap son 1 saatte normal saatlik hacminin `GUARD_SPIKE_FACTOR`
+  (10) katını ve en az `GUARD_SPIKE_MIN` (100) alıcıyı aşarsa yalnızca uyarı gider, gönderim durmaz.
+- **Giden içerik taraması:** `RSPAMD_URL` varsa her giden mail kuyruğa girmeden Rspamd'den geçer
+  (kimlikli gönderici olarak). Puanı `OUTBOUND_SPAM_REJECT_SCORE` (10) veya üstü ise ya da Rspamd
+  `reject` derse mail gönderilmez, API `422 rejected_as_spam` döner. Rspamd erişilemezse mail
+  taranmadan gider. Kapatmak için `OUTBOUND_SPAM_SCAN=false`.
+- **Karaliste izleme:** `OUTBOUND_IPS` doluysa saatte bir (`BLOCKLIST_CHECK_MINUTES`) Barracuda,
+  SpamCop, PSBL, Mailspike, UCEPROTECT-1 ve `SPAMHAUS_DQS_KEY` varsa Spamhaus ZEN (IP) + DBL
+  (`BLOCKLIST_DOMAINS`, varsayılan `MAIL_BASE_DOMAIN`) sorgulanır. Listede çıkarsa acil uyarı gider.
+  Spamhaus, Hetzner DNS'inden gelen anahtarsız sorguları reddettiği için DQS anahtarı gerekir.
+- **Günlük limit** alıcı sayısıyla ölçülür.
+- **Uyarılar:** `NTFY_URL` + `NTFY_TOPIC` (+ korumalı topic için `NTFY_TOKEN`) ile ntfy'a gider;
+  her zaman `alert` mesajıyla loglanır. Aynı uyarı en fazla saatte bir (bazıları 6 saatte bir) tekrarlanır.
+
+### Abonelikten çıkma (List-Unsubscribe)
+
+`POST /v1/emails` gövdesinde `"unsubscribe": true` (SDK: `unsubscribe: true`) bülten tarzı maile
+RFC 8058 tek tıkla çıkma başlıklarını ekler (DKIM imzası bunları kapsar). Tek alıcı gerekir. Bağlantı
+`<PUBLIC_API_URL>/unsubscribe/<token>` (varsayılan `https://api.<MAIL_BASE_DOMAIN>`); mail
+istemcisinin POST'u veya sayfadaki onay butonu alıcıyı app'in suppression listesine (`unsubscribe`)
+ekler. Token imzalıdır, tablo tutulmaz.
 
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.
+
+## Admin paneli ve loglar
+
+Panel: `https://api.mail.bira.pizza/admin/ui`. Giriş `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
+HttpOnly ve SameSite=Strict bir oturum çerezi verilir; token'ın kendisi çerezde tutulmaz. Token
+değişince tüm oturumlar düşer. Aynı IP'den 15 dakikada 10 hatalı denemeden sonra giriş kilitlenir.
+
+Sayfalar: genel bakış, uygulamalar (askıya alma, gönderimi duraklatma, günlük limit, API anahtarları,
+DNS kayıtları), hesaplar, giden kuyruk (her alıcının durumu ve karşı sunucunun son yanıtı), engel
+listesi (kaldırılabilir) ve loglar.
+
+Loglar: servisin info ve üstü tüm olayları (`request`, `smtp …`, `outbound …`, `webhook …`) stdout'a
+ek olarak `log_events` tablosuna yazılır. Yazma toplu yapılır ve isteği hiç bekletmez; veritabanı
+hatasında olaylar düşer ve bu durum stdout'a yazılır. Sağlık kontrolleri ve admin okumaları
+loglanmaz, admin yazmaları (POST/PATCH/DELETE) iz için loglanır. `LOG_RETENTION_DAYS` (varsayılan
+30) günden eski kayıtlar saatlik silinir; `LOG_STORE=false` tabloya yazmayı kapatır.
+
+| Uç | Açıklama |
+| --- | --- |
+| `GET /admin/logs` | Filtreler: `level` (en düşük), `category` (`http,smtp_in,outbound,webhook,jmap,system`), `app_id`, `account_id`, `q` (mesaj veya alanlarda metin), `since`, `until`. Sayfalama `before=<next_before>`, canlı takip `after=<son id>`. |
+| `GET /admin/logs/stats?hours=24` | Seviye ve kategoriye göre sayılar |
+| `GET /admin/overview` | Panelin özet sayıları |
+| `GET /admin/accounts` | Tüm uygulamaların hesapları (`app_id`, `q`) |
+| `GET /admin/outbound` | Giden alıcılar (`app_id`, `status`, `q`, `before`) |
+| `GET /admin/suppressions`, `DELETE /admin/suppressions/:appId/:address` | Engel listesi |
 
 ## Geliştirme
 

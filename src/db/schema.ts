@@ -28,6 +28,14 @@ export const apps = pgTable('apps', {
   status: appStatus('status').notNull().default('active'),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
+  /**
+   * Set when outbound sending is stopped (automatically on high bounce/complaint rates, or by
+   * an admin). Queued mail waits and new mail is refused until an admin resumes sending.
+   */
+  sendingPausedAt: timestamp('sending_paused_at', { withTimezone: true }),
+  sendingPausedReason: text('sending_paused_reason'),
+  /** Last resume: rate checks only count events after it, so old bounces do not re-pause. */
+  sendingResumedAt: timestamp('sending_resumed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
@@ -545,3 +553,31 @@ export const appDomains = pgTable(
 )
 
 export type AppDomain = typeof appDomains.$inferSelect
+
+/**
+ * Operational log (F10): every info+ event of the service, for the admin log screen.
+ * Not tenant-facing. Pruned after LOG_RETENTION_DAYS. No foreign keys: a log line must
+ * outlive the app or account it mentions.
+ */
+export const logEvents = pgTable(
+  'log_events',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    time: timestamp('time', { withTimezone: true }).notNull().defaultNow(),
+    /** info | warn | error */
+    level: text('level').notNull(),
+    /** http | smtp_in | outbound | webhook | jmap | system */
+    category: text('category').notNull(),
+    message: text('message').notNull(),
+    appId: uuid('app_id'),
+    accountId: uuid('account_id'),
+    fields: jsonb('fields').$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [
+    index('log_events_time_idx').on(t.time),
+    index('log_events_app_time_idx').on(t.appId, t.time),
+    index('log_events_category_time_idx').on(t.category, t.time),
+  ],
+)
+
+export type LogEvent = typeof logEvents.$inferSelect

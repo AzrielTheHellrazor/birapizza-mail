@@ -86,6 +86,36 @@ subdomain; Traefik gets its own Let's Encrypt certificate).
 - Settings → Branches → protect `main`: require a pull request and the
   `check` status; protect `dev` the same way.
 
+## Backups and alerts
+
+`install-backups.sh` (as root, once; safe to re-run) copies the scripts below
+next to the stack and writes `/etc/cron.d/biramail-backup`. Alerts go to ntfy
+when `NTFY_URL` and `NTFY_TOPIC` (and `NTFY_TOKEN` for a protected topic) are
+set in `app.env`; without them they are only written to the logs.
+
+| Script | When | What |
+| --- | --- | --- |
+| `backup.sh` | daily 04:45 | `pg_dump -Fc` into `/server/backups/biramail/snapshots/<UTC time>/db.dump`, then new blobs into the shared mirror `/server/backups/biramail/blobs/` and a check that every blob the dump references is there. Snapshots older than 14 days (`KEEP_DAYS`) are deleted; the blob mirror only grows. |
+| `restore-test.sh` | Sundays 05:30 | Restores the newest dump into a throwaway `postgres:16-alpine` container without network, checks the tables and verifies the SHA-256 of every referenced blob. Fails if the newest snapshot is older than 2 days. Sends a low-priority "ok" too, so silence means something is wrong. |
+| `watchdog.sh` | every 5 minutes | Alerts when `app` or `db` is not running and healthy or `https://<host>/health/ready` fails; reminds hourly while it stays down and reports the recovery. |
+
+Logs: `/var/log/biramail-backup.log`, `/var/log/biramail-watchdog.log`.
+
+Restoring by hand:
+
+```sh
+cd /server/services/biramail
+SNAP=/server/backups/biramail/snapshots/<time>
+docker compose stop app
+docker compose exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' < "$SNAP/db.dump"
+cp -a -n /server/backups/biramail/blobs/. "$(docker volume inspect -f '{{.Mountpoint}}' biramail-data)/blobs/"
+docker compose start app
+```
+
+Off-site copies (Cloudflare R2) are not set up yet; until then the backups
+live on the same server.
+
 ## Manual operations
 
 ```sh

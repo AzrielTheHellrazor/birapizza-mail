@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import { and, count, eq, gte, inArray, sql } from 'drizzle-orm'
+import type { Alerter } from '../alerts/alerter.js'
 import type { Db } from '../db/client.js'
 import {
   type App,
@@ -8,7 +10,9 @@ import {
   suppressions,
 } from '../db/schema.js'
 import { ApiError } from '../lib/errors.js'
+import type { Logger } from '../lib/logger.js'
 import { assertOwnAddress } from '../services/domains.js'
+import type { SpamChecker, SpamResult } from '../smtp/spam.js'
 import type { BlobStore } from '../store/blobs.js'
 import { parseMessage } from '../store/parse.js'
 import { recordEmailEvents } from '../webhooks/events.js'
@@ -52,20 +56,83 @@ function domainOf(address: string): string {
  * Accepts messages for outbound delivery: enforces the app's sending rules, DKIM-signs with the
  * app domain's key, stores the signed bytes and creates one queue row per recipient.
  */
+export interface OutboundScanOptions {
+  spam: SpamChecker
+  /** Refuse mail scoring at least this much, or that Rspamd itself wants rejected. */
+  rejectScore: number
+  /** Host name passed to Rspamd. */
+  mta: string
+  logger: Logger
+  alerter?: Alerter
+}
+
 export class OutboundQueue {
   constructor(
     private readonly db: Db,
     private readonly blobs: BlobStore,
+    private readonly scan?: OutboundScanOptions,
   ) {}
 
-  /** Throws 429 unless the app may create `count` more messages within its 24 hour limit. */
+  /**
+   * Scans outgoing mail with Rspamd (Batu, 2026-12-15: high score → refuse, nothing is sent).
+   * Fails open: if Rspamd is down the mail goes out, since a missed scan is better than lost mail.
+   */
+  private async assertNotSpam(app: App, mailFrom: string, recipients: string[], raw: Buffer) {
+    const s = this.scan
+    if (!s) return
+    let result: SpamResult
+    try {
+      result = await s.spam.check({
+        raw,
+        ip: '127.0.0.1',
+        helo: s.mta,
+        from: mailFrom,
+        rcpt: recipients,
+        queueId: randomUUID(),
+        mta: s.mta,
+        user: mailFrom,
+      })
+    } catch (err) {
+      s.logger.warn('outbound spam scan failed, sending unscanned', { error: String(err) })
+      return
+    }
+    if (result.action !== 'reject' && result.score < s.rejectScore) return
+    const symbols = result.symbols
+      .filter((x) => x.score > 0)
+      .slice(0, 5)
+      .map((x) => x.name)
+    s.logger.warn('outbound mail rejected as spam', {
+      app_id: app.id,
+      mail_from: mailFrom,
+      score: result.score,
+      symbols,
+    })
+    void s.alerter?.send({
+      title: `Spam gönderimi engellendi: ${app.slug}`,
+      message: `${mailFrom} adresinden giden mail ${result.score.toFixed(1)} puan aldı ve gönderilmedi (${symbols.join(', ')}).`,
+      priority: 'high',
+      tags: ['no_entry_sign'],
+      key: `outbound-spam:${app.id}`,
+    })
+    throw new ApiError(
+      422,
+      'rejected_as_spam',
+      `Message looks like spam (score ${result.score.toFixed(1)}) and was not sent`,
+      { score: result.score, symbols },
+    )
+  }
+
+  /**
+   * Throws 429 unless the app may send to `count` more recipients within its 24 hour limit.
+   * Recipients count, not messages: one message to 500 people uses 500 of the limit.
+   */
   async assertWithinLimit(app: App, count = 1): Promise<void> {
     const sentToday = await this.countLast24h(app.id)
     if (sentToday + count > app.dailySendLimit) {
       throw new ApiError(
         429,
         'daily_limit_reached',
-        `This app may send ${app.dailySendLimit} messages per 24 hours`,
+        `This app may send to ${app.dailySendLimit} recipients per 24 hours`,
       )
     }
   }
@@ -77,7 +144,14 @@ export class OutboundQueue {
     const recipients = [...new Set(input.recipients.map((r) => r.trim().toLowerCase()))]
     if (recipients.length === 0) throw new ApiError(422, 'no_recipients', 'No recipients')
 
-    await this.assertWithinLimit(app)
+    if (app.sendingPausedAt) {
+      throw new ApiError(
+        403,
+        'sending_paused',
+        `Sending is paused for this app: ${app.sendingPausedReason ?? 'paused by admin'}`,
+      )
+    }
+    await this.assertWithinLimit(app, recipients.length)
     const scheduledAt = input.scheduledAt ?? null
 
     const suppressed = new Set(
@@ -90,6 +164,8 @@ export class OutboundQueue {
     )
 
     // Signed by the sender's domain, so DKIM aligns with the From header for DMARC.
+    await this.assertNotSpam(app, mailFrom, recipients, input.raw)
+
     const key = await ensureDkimKey(this.db, app, domainOf(mailFrom))
     const signed = await signMessage(input.raw, key)
     const parsed = await parseMessage(input.raw)
@@ -139,7 +215,8 @@ export class OutboundQueue {
   private async countLast24h(appId: string): Promise<number> {
     const [row] = await this.db
       .select({ n: count() })
-      .from(outboundMessages)
+      .from(outboundRecipients)
+      .innerJoin(outboundMessages, eq(outboundRecipients.messageId, outboundMessages.id))
       .where(
         and(
           eq(outboundMessages.appId, appId),

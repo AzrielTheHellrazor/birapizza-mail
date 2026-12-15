@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { serve } from '@hono/node-server'
+import { OpsAlerter } from './alerts/alerter.js'
 import { createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
@@ -8,7 +9,10 @@ import { runMigrations } from './db/migrate.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
 import { createLogger } from './lib/logger.js'
+import { LogSink, teeLogger } from './logs/sink.js'
+import { BlocklistMonitor } from './outbound/blocklist.js'
 import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
+import { ReputationGuard } from './outbound/guard.js'
 import { dnsMxResolver } from './outbound/mx.js'
 import { OutboundQueue } from './outbound/queue.js'
 import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
@@ -22,14 +26,43 @@ import { WebhookDispatcher } from './webhooks/dispatcher.js'
 import { recordReceived } from './webhooks/events.js'
 
 const config = loadConfig()
-const logger = createLogger(config.LOG_LEVEL)
+const stdoutLogger = createLogger(config.LOG_LEVEL)
 const { db, listen, close } = createDb(config.DATABASE_URL)
 const blobs = new FsBlobStore(config.BLOB_DIR)
 
 await runMigrations(db)
 
+const logSink = config.LOG_STORE
+  ? new LogSink(db, { retentionDays: config.LOG_RETENTION_DAYS, fallback: stdoutLogger })
+  : undefined
+logSink?.start()
+const logger = logSink ? teeLogger(stdoutLogger, logSink) : stdoutLogger
+
+const alerter = new OpsAlerter(
+  logger,
+  config.NTFY_URL && config.NTFY_TOPIC
+    ? { url: config.NTFY_URL, topic: config.NTFY_TOPIC, token: config.NTFY_TOKEN }
+    : undefined,
+)
+const rspamd = config.RSPAMD_URL
+  ? new RspamdClient(config.RSPAMD_URL, config.RSPAMD_TIMEOUT_MS)
+  : undefined
+const outboundScan =
+  rspamd && config.OUTBOUND_SPAM_SCAN
+    ? {
+        spam: rspamd,
+        rejectScore: config.OUTBOUND_SPAM_REJECT_SCORE,
+        mta: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+        logger,
+        alerter,
+      }
+    : undefined
+
 const server = serve(
-  { fetch: createApp({ db, config, logger, blobs, listen }).fetch, port: config.PORT },
+  {
+    fetch: createApp({ db, config, logger, blobs, listen, outboundScan }).fetch,
+    port: config.PORT,
+  },
   (info) => logger.info('listening', { port: info.port }),
 )
 
@@ -37,7 +70,7 @@ const store = new MessageStore(db, blobs)
 const srs = new Srs(
   config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
 )
-const forwarder = new Forwarder(new OutboundQueue(db, blobs), srs, logger)
+const forwarder = new Forwarder(new OutboundQueue(db, blobs, outboundScan), srs, logger)
 const smtp =
   config.SMTP_INBOUND_PORT > 0
     ? createInboundSmtp({
@@ -54,9 +87,7 @@ const smtp =
         store,
         logger,
         authChecks: config.SMTP_INBOUND_AUTH ? {} : undefined,
-        spam: config.RSPAMD_URL
-          ? new RspamdClient(config.RSPAMD_URL, config.RSPAMD_TIMEOUT_MS)
-          : undefined,
+        spam: rspamd,
         forwarding: { forwarder, srs },
         ipLimits: {
           maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
@@ -92,6 +123,7 @@ const worker = config.OUTBOUND_ENABLED
       port: config.OUTBOUND_PORT,
       concurrency: config.OUTBOUND_CONCURRENCY,
       ipv4Only: config.OUTBOUND_IPV4_ONLY,
+      alerter,
       throttle: new Throttle(db, {
         warmupStart: config.WARMUP_START ? new Date(`${config.WARMUP_START}T00:00:00Z`) : null,
         schedule: config.WARMUP_SCHEDULE
@@ -104,6 +136,32 @@ const worker = config.OUTBOUND_ENABLED
   : null
 worker?.start()
 
+const guard = new ReputationGuard(db, alerter, logger, {
+  maxBounceRate: config.GUARD_MAX_BOUNCE_RATE,
+  maxComplaintRate: config.GUARD_MAX_COMPLAINT_RATE,
+  minSample: config.GUARD_MIN_SAMPLE,
+  spikeFactor: config.GUARD_SPIKE_FACTOR,
+  spikeMin: config.GUARD_SPIKE_MIN,
+})
+guard.start()
+
+const blocklists =
+  config.OUTBOUND_IPS.length > 0
+    ? new BlocklistMonitor(
+        {
+          ips: config.OUTBOUND_IPS,
+          domains: config.BLOCKLIST_DOMAINS.length
+            ? config.BLOCKLIST_DOMAINS
+            : [config.MAIL_BASE_DOMAIN],
+          dqsKey: config.SPAMHAUS_DQS_KEY,
+          intervalMs: config.BLOCKLIST_CHECK_MINUTES * 60_000,
+        },
+        alerter,
+        logger,
+      )
+    : null
+blocklists?.start()
+
 const webhooks = new WebhookDispatcher({ db, logger })
 webhooks.start()
 
@@ -111,9 +169,11 @@ const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   smtp?.close(() => {})
   void worker?.stop()
+  guard.stop()
+  blocklists?.stop()
   void webhooks.stop()
   server.close(() => {
-    void close().finally(() => process.exit(0))
+    void (logSink?.stop() ?? Promise.resolve()).then(() => close()).finally(() => process.exit(0))
   })
 }
 process.on('SIGINT', () => shutdown('SIGINT'))

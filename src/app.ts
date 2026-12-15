@@ -1,14 +1,20 @@
+import { createHmac } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { AdminSessions } from './admin/session.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { ApiError } from './lib/errors.js'
 import type { Logger } from './lib/logger.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
-import { OutboundQueue } from './outbound/queue.js'
+import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
 import { adminFeedbackRoutes } from './routes/admin/feedback.js'
+import { adminLogRoutes } from './routes/admin/logs.js'
+import { adminOverviewRoutes } from './routes/admin/overview.js'
+import { adminUiRoutes } from './routes/admin/ui.js'
 import { jmapRoutes } from './routes/jmap.js'
+import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
@@ -16,6 +22,7 @@ import { v1EmailRoutes } from './routes/v1/emails.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
 import { v1MagicLinkRoutes } from './routes/v1/magic-links.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
+import { v1TemplateRoutes } from './routes/v1/templates.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
@@ -27,26 +34,35 @@ import { MessageStore } from './services/messages.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
 import type { AppEnv } from './types.js'
+import { UnsubscribeTokens } from './unsubscribe/token.js'
 
 export interface AppDeps {
   db: Db
   config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'> &
-    Partial<Pick<Config, 'FORWARD_MAX_TARGETS'>>
+    Partial<Pick<Config, 'FORWARD_MAX_TARGETS' | 'PUBLIC_API_URL'>>
   logger: Logger
   blobs: BlobStore
   /** Postgres LISTEN, for JMAP push. */
   listen?: Listen
   /** DNS lookups for custom domain verification (tests replace it). */
   resolver?: DomainResolver
+  /** Rspamd scan of outgoing mail. */
+  outboundScan?: OutboundScanOptions
 }
 
-export function createApp({ db, config, logger, blobs, listen, resolver }: AppDeps) {
+export function createApp({ db, config, logger, blobs, listen, resolver, outboundScan }: AppDeps) {
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN)
   const store = new MessageStore(db, blobs)
   const accounts = new AccountService(db, store)
-  const queue = new OutboundQueue(db, blobs)
-  const invites = new InviteService(db, accounts)
-  const emails = new EmailService(db, queue, store, logger)
+  const queue = new OutboundQueue(db, blobs, outboundScan)
+  const unsubscribeTokens = new UnsubscribeTokens(
+    createHmac('sha256', config.ADMIN_TOKEN).update('unsubscribe').digest('hex'),
+  )
+  const emails = new EmailService(db, queue, store, logger, undefined, {
+    tokens: unsubscribeTokens,
+    baseUrl: config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`,
+  })
+  const invites = new InviteService(db, accounts, { emails, queue })
   const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
@@ -57,6 +73,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver }: AppDe
       path: c.req.path,
       status: c.res.status,
       duration_ms: Math.round(performance.now() - start),
+      app_id: c.var.app?.id,
     })
   })
 
@@ -66,13 +83,22 @@ export function createApp({ db, config, logger, blobs, listen, resolver }: AppDe
     return c.json({ status: 'ok' })
   })
 
-  app.use('/admin/*', adminAuth(config.ADMIN_TOKEN))
+  // The panel's pages and login are public; everything else under /admin needs the token
+  // or a panel session.
+  const adminSessions = new AdminSessions(config.ADMIN_TOKEN)
+  app.route('/admin/ui', adminUiRoutes(config.ADMIN_TOKEN, adminSessions, logger))
+  app.use('/admin/*', adminAuth(config.ADMIN_TOKEN, adminSessions))
   app.route(
     '/admin/apps',
     adminAppRoutes(apps, db, config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN),
   )
 
   app.route('/admin/feedback', adminFeedbackRoutes(db))
+  app.route('/admin/logs', adminLogRoutes(db))
+  app.route('/admin', adminOverviewRoutes(db))
+
+  // Public: one-click unsubscribe links in mail (RFC 8058).
+  app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))
 
   // Public: invite holders have no API key. Must stay above the API key middleware.
   app.route('/v1/signup', v1SignupRoutes(invites))
@@ -85,6 +111,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver }: AppDe
   app.route('/v1/accounts', v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES))
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
   app.route('/v1/invites', v1InviteRoutes(invites))
+  app.route('/v1/templates', v1TemplateRoutes())
   app.route(
     '/v1/domains',
     v1DomainRoutes(
