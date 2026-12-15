@@ -123,10 +123,11 @@ export class DeliveryWorker {
     return this.o.db.select().from(outboundRecipients).where(inArray(outboundRecipients.id, ids))
   }
 
+  /** After an unexpected error: unlock and try the group again in 5 minutes (no hot loop). */
   private async release(group: OutboundRecipient[]) {
     await this.o.db
       .update(outboundRecipients)
-      .set({ lockedUntil: null })
+      .set({ lockedUntil: null, nextAttemptAt: new Date(this.now().getTime() + 300_000) })
       .where(
         inArray(
           outboundRecipients.id,

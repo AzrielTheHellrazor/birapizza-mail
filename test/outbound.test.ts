@@ -201,6 +201,26 @@ describe('outbound delivery', () => {
     expect((await statusOf('x@nomail.test'))?.status).toBe('bounced')
   })
 
+  it('backs off instead of looping when a group fails unexpectedly', async () => {
+    const s = await setup()
+    await s.send(['boom@example.com'])
+    const w = new DeliveryWorker({
+      db: t.db,
+      blobs: { put: t.blobs.put.bind(t.blobs), get: async () => null }, // blob vanished
+      store: new MessageStore(t.db, t.blobs),
+      logger: silentLogger,
+      resolveMx: async () => [{ host: '127.0.0.1', priority: 10 }],
+      helo: 'mx.example.test',
+      port: remotePort,
+      now: () => clock,
+    })
+    expect(await w.tick()).toBe(1)
+    expect(await w.tick()).toBe(0)
+    const row = await statusOf('boom@example.com')
+    expect(row).toMatchObject({ status: 'queued', attempts: 0, lockedUntil: null })
+    expect(row?.nextAttemptAt.getTime()).toBe(clock.getTime() + 300_000)
+  })
+
   it('does not deliver twice when workers run concurrently', async () => {
     const s = await setup()
     await s.send(['one@example.com'])
