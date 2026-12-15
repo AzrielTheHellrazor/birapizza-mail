@@ -1,0 +1,123 @@
+import { and, desc, eq, isNull } from 'drizzle-orm'
+import type { Db } from '../db/client.js'
+import { type ApiKey, type App, apiKeys, apps } from '../db/schema.js'
+import { generateApiKey } from '../lib/api-key.js'
+import { conflict, notFound } from '../lib/errors.js'
+
+const PG_UNIQUE_VIOLATION = '23505'
+
+function isUniqueViolation(err: unknown): boolean {
+  // drizzle wraps driver errors; the postgres error is on `cause`.
+  const e = err as { code?: string; cause?: { code?: string } }
+  return e?.code === PG_UNIQUE_VIOLATION || e?.cause?.code === PG_UNIQUE_VIOLATION
+}
+
+export class AppService {
+  constructor(
+    private readonly db: Db,
+    private readonly mailBaseDomain: string,
+  ) {}
+
+  async create(input: { slug: string; name: string }): Promise<App> {
+    try {
+      const [app] = await this.db
+        .insert(apps)
+        .values({ ...input, mailDomain: `${input.slug}.${this.mailBaseDomain}` })
+        .returning()
+      if (!app) throw new Error('insert returned no row')
+      return app
+    } catch (err) {
+      if (isUniqueViolation(err)) throw conflict(`An app with slug "${input.slug}" already exists`)
+      throw err
+    }
+  }
+
+  list(): Promise<App[]> {
+    return this.db.select().from(apps).orderBy(desc(apps.createdAt))
+  }
+
+  async get(id: string): Promise<App> {
+    const [app] = await this.db.select().from(apps).where(eq(apps.id, id))
+    if (!app) throw notFound('App')
+    return app
+  }
+
+  async update(id: string, patch: { name?: string; status?: App['status'] }): Promise<App> {
+    const [app] = await this.db.update(apps).set(patch).where(eq(apps.id, id)).returning()
+    if (!app) throw notFound('App')
+    return app
+  }
+
+  /** Creates a key and returns the plain key once; only its hash is stored. */
+  async createKey(appId: string, name: string): Promise<{ key: string; record: ApiKey }> {
+    await this.get(appId)
+    const generated = generateApiKey()
+    const [record] = await this.db
+      .insert(apiKeys)
+      .values({ appId, name, prefix: generated.prefix, keyHash: generated.hash })
+      .returning()
+    if (!record) throw new Error('insert returned no row')
+    return { key: generated.key, record }
+  }
+
+  async listKeys(appId: string): Promise<ApiKey[]> {
+    await this.get(appId)
+    return this.db
+      .select()
+      .from(apiKeys)
+      .where(eq(apiKeys.appId, appId))
+      .orderBy(desc(apiKeys.createdAt))
+  }
+
+  async revokeKey(appId: string, keyId: string): Promise<ApiKey> {
+    const [record] = await this.db
+      .update(apiKeys)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(apiKeys.id, keyId), eq(apiKeys.appId, appId), isNull(apiKeys.revokedAt)))
+      .returning()
+    if (record) return record
+    const [existing] = await this.db
+      .select()
+      .from(apiKeys)
+      .where(and(eq(apiKeys.id, keyId), eq(apiKeys.appId, appId)))
+    if (!existing) throw notFound('API key')
+    return existing // already revoked: idempotent
+  }
+
+  /** Resolves a key prefix to its key row and app. Returns null when unknown. */
+  async findKeyByPrefix(prefix: string): Promise<{ key: ApiKey; app: App } | null> {
+    const [row] = await this.db
+      .select({ key: apiKeys, app: apps })
+      .from(apiKeys)
+      .innerJoin(apps, eq(apiKeys.appId, apps.id))
+      .where(eq(apiKeys.prefix, prefix))
+    return row ?? null
+  }
+
+  async touchKey(keyId: string): Promise<void> {
+    await this.db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, keyId))
+  }
+}
+
+export function serializeApp(app: App) {
+  return {
+    id: app.id,
+    slug: app.slug,
+    name: app.name,
+    mail_domain: app.mailDomain,
+    status: app.status,
+    created_at: app.createdAt.toISOString(),
+    updated_at: app.updatedAt.toISOString(),
+  }
+}
+
+export function serializeKey(key: ApiKey) {
+  return {
+    id: key.id,
+    name: key.name,
+    prefix: key.prefix,
+    last_used_at: key.lastUsedAt?.toISOString() ?? null,
+    revoked_at: key.revokedAt?.toISOString() ?? null,
+    created_at: key.createdAt.toISOString(),
+  }
+}

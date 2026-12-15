@@ -1,0 +1,58 @@
+import { sql } from 'drizzle-orm'
+import { Hono } from 'hono'
+import type { Config } from './config.js'
+import type { Db } from './db/client.js'
+import { ApiError } from './lib/errors.js'
+import type { Logger } from './lib/logger.js'
+import { adminAuth, appAuth } from './middleware/auth.js'
+import { adminAppRoutes } from './routes/admin/apps.js'
+import { v1AppRoutes } from './routes/v1/app.js'
+import { AppService } from './services/apps.js'
+import type { AppEnv } from './types.js'
+
+export interface AppDeps {
+  db: Db
+  config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN'>
+  logger: Logger
+}
+
+export function createApp({ db, config, logger }: AppDeps) {
+  const apps = new AppService(db, config.MAIL_BASE_DOMAIN)
+  const app = new Hono<AppEnv>()
+
+  app.use('*', async (c, next) => {
+    const start = performance.now()
+    await next()
+    logger.info('request', {
+      method: c.req.method,
+      path: c.req.path,
+      status: c.res.status,
+      duration_ms: Math.round(performance.now() - start),
+    })
+  })
+
+  app.get('/health', (c) => c.json({ status: 'ok' }))
+  app.get('/health/ready', async (c) => {
+    await db.execute(sql`select 1`)
+    return c.json({ status: 'ok' })
+  })
+
+  app.use('/admin/*', adminAuth(config.ADMIN_TOKEN))
+  app.route('/admin/apps', adminAppRoutes(apps))
+
+  app.use('/v1/*', appAuth(apps))
+  app.route('/v1/app', v1AppRoutes())
+
+  app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Route not found' } }, 404))
+  app.onError((err, c) => {
+    if (err instanceof ApiError) {
+      const body: Record<string, unknown> = { code: err.code, message: err.message }
+      if (err.details !== undefined) body.details = err.details
+      return c.json({ error: body }, err.status)
+    }
+    logger.error('unhandled error', { path: c.req.path, error: String(err), stack: err.stack })
+    return c.json({ error: { code: 'internal_error', message: 'Internal server error' } }, 500)
+  })
+
+  return app
+}
