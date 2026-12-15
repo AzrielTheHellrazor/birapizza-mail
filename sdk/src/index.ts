@@ -106,6 +106,17 @@ export interface Invite {
   created_at: string
 }
 
+export interface MagicLink {
+  id: string
+  email: string
+  /** Outbound email that carried the link; see `emails.get`. */
+  email_id: string | null
+  metadata: Record<string, unknown> | null
+  expires_at: string
+  used_at: string | null
+  created_at: string
+}
+
 export interface Webhook {
   id: string
   url: string
@@ -307,6 +318,36 @@ export class BiraMail {
       password: s.password,
       display_name: s.displayName,
     })
+  }
+
+  readonly magicLinks = {
+    /** Mails a sign-in link to `email`; the link is `redirectUrl` with `token=...` appended. */
+    send: (m: {
+      email: string
+      redirectUrl: string
+      from?: string
+      language?: 'tr' | 'en'
+      expiresInMinutes?: number
+      metadata?: Record<string, unknown>
+      /** Own template; text and html must contain `{{link}}`. */
+      subject?: string
+      text?: string
+      html?: string
+    }) =>
+      this.request<{ magic_link: MagicLink }>('POST', '/v1/magic-links', {
+        email: m.email,
+        redirect_url: m.redirectUrl,
+        from: m.from,
+        language: m.language,
+        expires_in_minutes: m.expiresInMinutes,
+        metadata: m.metadata,
+        subject: m.subject,
+        text: m.text,
+        html: m.html,
+      }),
+    /** Consumes the token from the link; fails with 401 if unknown, used or expired. */
+    verify: (token: string) =>
+      this.request<{ magic_link: MagicLink }>('POST', '/v1/magic-links/verify', { token }),
   }
 
   readonly webhooks = {
