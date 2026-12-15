@@ -488,3 +488,29 @@ export const inviteRedemptions = pgTable(
 )
 
 export type InviteCode = typeof inviteCodes.$inferSelect
+
+/** Passwordless sign-in links that apps send to their own users (`/v1/magic-links`). */
+export const magicLinks = pgTable(
+  'magic_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** The user's address (lowercase); it does not have to be one of our accounts. */
+    email: text('email').notNull(),
+    /** SHA-256 of the token. The token itself only travels in the email. */
+    tokenHash: text('token_hash').notNull().unique(),
+    redirectUrl: text('redirect_url').notNull(),
+    /** Opaque data the app gets back on verification (e.g. its user id or a return path). */
+    metadata: jsonb('metadata'),
+    /** Outbound message that carried the link, for delivery status. */
+    emailId: uuid('email_id').references(() => outboundMessages.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('magic_links_app_email_idx').on(t.appId, t.email, t.createdAt)],
+)
+
+export type MagicLink = typeof magicLinks.$inferSelect

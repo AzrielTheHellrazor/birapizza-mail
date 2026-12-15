@@ -60,6 +60,8 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
 | GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
 | POST | `/v1/signup` | yok (davet kodu) | Kodla hesap aç `{ code, local_part?, password, display_name? }` |
+| POST | `/v1/magic-links` | app anahtarı | Kullanıcıya giriş linki yolla `{ email, redirect_url, from?, language?, expires_in_minutes?, metadata?, subject?, text?, html? }` |
+| POST | `/v1/magic-links/verify` | app anahtarı | Linkteki token'ı tek seferlik doğrula `{ token }` → `{ email, metadata }` |
 
 Askıya alınmış (`suspended`) bir app'in anahtarları `403` alır.
 
@@ -83,6 +85,24 @@ kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak s
   invalid_invite` alır. Askıdaki app'lerin kodları da çalışmaz.
 - Aynı istemciden 15 dakikada 10 geçersiz kod denemesinden sonra `429` (istemci IP'si Traefik'in
   eklediği son `X-Forwarded-For` değeri).
+
+### Magic link (uygulamaların kullanıcıları için)
+
+Uygulama kendi kullanıcısına şifresiz giriş linki yollatır; token üretimi, saklama, süre ve tek
+kullanım servisin işidir:
+
+1. `POST /v1/magic-links { email, redirect_url }`. Servis 256 bitlik bir token üretir, sadece hash'ini
+   saklar ve `redirect_url?token=...` linkini `no-reply@<uygulama alan adı>` adresinden (ya da `from`)
+   mailler. Varsayılan metin Türkçe (`language: "en"` İngilizce); `subject`/`text`/`html` ile kendi
+   şablonunu verebilirsin, linkin yeri `{{link}}`. Mail hiçbir klasöre kopyalanmaz.
+2. Kullanıcı linke tıklar, uygulama token'ı alıp `POST /v1/magic-links/verify { token }` çağırır.
+   Cevap `email` ve oluştururken verilen `metadata` olur; token tekrar kullanılamaz.
+
+- Varsayılan süre 15 dakika, en fazla 60 (`expires_in_minutes`). Bilinmeyen, kullanılmış, süresi
+  dolmuş ve başka app'e ait token'lar aynı `401 invalid_token` cevabını alır.
+- `redirect_url` https olmalı (yalnızca localhost için http).
+- Aynı adrese 15 dakikada en fazla 5 link (`429`). Mailler normal gönderim limitinden ve suppression
+  listesinden geçer; `email_id` ile `GET /v1/emails/:id` teslim durumunu verir.
 
 ## Gönderme API'si (Resend yerine)
 
