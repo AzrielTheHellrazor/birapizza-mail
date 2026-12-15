@@ -11,6 +11,8 @@ import { AccountService } from './services/accounts.js'
 import { MessageStore } from './services/messages.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { FsBlobStore } from './store/blobs.js'
+import { WebhookDispatcher } from './webhooks/dispatcher.js'
+import { recordReceived } from './webhooks/events.js'
 
 const config = loadConfig()
 const logger = createLogger(config.LOG_LEVEL)
@@ -40,6 +42,11 @@ const smtp =
         accounts: new AccountService(db, store),
         store,
         logger,
+        onDelivered: ({ accountId, messageId }) => {
+          recordReceived(db, accountId, messageId).catch((err) =>
+            logger.error('could not queue email.received', { error: String(err) }),
+          )
+        },
       })
     : null
 smtp?.on('error', (err) => logger.error('smtp server error', { error: String(err) }))
@@ -61,10 +68,14 @@ const worker = config.OUTBOUND_ENABLED
   : null
 worker?.start()
 
+const webhooks = new WebhookDispatcher({ db, logger })
+webhooks.start()
+
 const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   smtp?.close(() => {})
   void worker?.stop()
+  void webhooks.stop()
   server.close(() => {
     void close().finally(() => process.exit(0))
   })
