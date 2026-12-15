@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { and, count, eq, gte, inArray, sql } from 'drizzle-orm'
+import type { Alerter } from '../alerts/alerter.js'
 import type { Db } from '../db/client.js'
 import {
+  apps,
+  emailEvents,
   type OutboundMessage,
   type OutboundRecipient,
   outboundMessages,
@@ -14,13 +17,16 @@ import type { BlobStore } from '../store/blobs.js'
 import { recordEmailEvents } from '../webhooks/events.js'
 import { type MxResolver, NoMxError } from './mx.js'
 import { type DeliveryAttempt, deliverToHost, type RecipientResult } from './smtp-client.js'
-import { providerOf, type Throttle } from './throttle.js'
+import { isBlockReply, providerOf, type Throttle } from './throttle.js'
 
 /** Seconds to wait after the n-th failed attempt; the last value repeats. */
 export const RETRY_SCHEDULE = [60, 300, 900, 1800, 3600, 7200, 14_400, 28_800]
 /** Give up and bounce after this long (RFC 5321 suggests 4-5 days). */
 export const MAX_QUEUE_AGE_MS = 5 * 24 * 3600 * 1000
 const LEASE_SECONDS = 600
+/** Final soft bounces (expired, mailbox full, ...) to one address before it is suppressed. */
+export const SOFT_BOUNCE_LIMIT = 3
+const SOFT_BOUNCE_WINDOW_MS = 30 * 24 * 3600 * 1000
 
 export interface WorkerOptions {
   db: Db
@@ -41,6 +47,8 @@ export interface WorkerOptions {
   throttle?: Throttle
   /** Connect over IPv4 only (warm-up builds reputation on one address). */
   ipv4Only?: boolean
+  /** Operator alerts (reputation blocks). */
+  alerter?: Alerter
 }
 
 /** Enhanced status codes that mean the address itself is bad: stop sending to it. */
@@ -58,8 +66,8 @@ function isHardBounce(response: string): boolean {
 export class DeliveryWorker {
   private timer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
-  private readonly o: Required<Omit<WorkerOptions, 'deliver' | 'now' | 'throttle'>> &
-    Pick<WorkerOptions, 'deliver' | 'now' | 'throttle'>
+  private readonly o: Required<Omit<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter'>> &
+    Pick<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter'>
 
   constructor(opts: WorkerOptions) {
     this.o = {
@@ -125,6 +133,10 @@ export class DeliveryWorker {
         where status = 'queued'
           and next_attempt_at <= ${now}::timestamptz
           and (locked_until is null or locked_until < ${now}::timestamptz)
+          and not exists (
+            select 1 from ${outboundMessages} m join ${apps} a on a.id = m.app_id
+            where m.id = ${outboundRecipients}.message_id and a.sending_paused_at is not null
+          )
         order by next_attempt_at
         limit ${this.o.batchSize}
         for update skip locked
@@ -180,7 +192,7 @@ export class DeliveryWorker {
       const hosts = await this.o.resolveMx(first.domain)
       const provider = providerOf(hosts[0]?.host ?? first.domain)
       if (this.o.throttle) {
-        const admission = await this.o.throttle.acquire(provider, this.now())
+        const admission = await this.o.throttle.acquire(provider, this.now(), first.domain)
         if (!admission.ok) {
           // Not an attempt: no event, no attempt count; just come back later.
           await this.postpone(group, admission.retryAt, admission.reason)
@@ -204,11 +216,35 @@ export class DeliveryWorker {
           raw,
           ipv4Only: this.o.ipv4Only,
         })
-        this.o.throttle?.report(
+        const signal = this.o.throttle?.report(
           provider,
           results.map((r) => r.response),
           this.now(),
+          first.domain,
         )
+        if (signal === 'blocked' || results.some((r) => isBlockReply(r.response))) {
+          const response = results.find((r) => isBlockReply(r.response))?.response.slice(0, 300)
+          this.o.logger.warn('outbound blocked by receiver (IP/domain reputation)', {
+            app_id: message.appId,
+            provider,
+            recipient_domain: first.domain,
+            mx: h.host,
+            response,
+          })
+          const who = provider === 'other' ? first.domain : provider
+          void this.o.alerter?.send({
+            title: `IP engellendi: ${who}`,
+            message: `${h.host} itibar nedeniyle reddetti: ${response}.${
+              this.o.throttle
+                ? ` ${who} için gönderim ${Math.round(this.o.throttle.o.maxPauseMs / 3600_000)} saat bekletiliyor.`
+                : ''
+            }`,
+            priority: 'urgent',
+            tags: ['no_entry'],
+            key: `block:${who}`,
+            repeatMs: 6 * 3600_000,
+          })
+        }
         // Try the next MX only when this one could not be reached or answered 4xx for everyone.
         if (results.some((r) => r.outcome !== 'temp')) break
       }
@@ -266,7 +302,7 @@ export class DeliveryWorker {
           detail: response.slice(0, 1000),
         },
       ])
-      if (bounced && (res.outcome === 'perm' ? isHardBounce(response) : false)) {
+      if (bounced && res.outcome === 'perm' && isHardBounce(response)) {
         await tx
           .insert(suppressions)
           .values({
@@ -276,6 +312,30 @@ export class DeliveryWorker {
             detail: response,
           })
           .onConflictDoNothing()
+      } else if (bounced && !isBlockReply(response)) {
+        // Soft bounces (expired after retries, mailbox full, ...): suppress once they repeat.
+        const [row] = await tx
+          .select({ n: count() })
+          .from(emailEvents)
+          .where(
+            and(
+              eq(emailEvents.appId, message.appId),
+              eq(emailEvents.recipient, r.address),
+              eq(emailEvents.type, 'bounced'),
+              gte(emailEvents.createdAt, new Date(now.getTime() - SOFT_BOUNCE_WINDOW_MS)),
+            ),
+          )
+        if (Number(row?.n ?? 0) >= SOFT_BOUNCE_LIMIT) {
+          await tx
+            .insert(suppressions)
+            .values({
+              appId: message.appId,
+              address: r.address,
+              reason: 'soft_bounce',
+              detail: `${SOFT_BOUNCE_LIMIT} bounces in 30 days; last: ${response}`.slice(0, 1000),
+            })
+            .onConflictDoNothing()
+        }
       }
     })
     this.o.logger.info('outbound result', {
