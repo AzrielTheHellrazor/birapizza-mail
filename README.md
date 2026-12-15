@@ -190,6 +190,28 @@ cevap vermezse ya da hata verirse (`RSPAMD_TIMEOUT_MS`, 15 sn) mail taranmadan k
 Üretimde Rspamd ve Redis aynı compose yığınında yan konteyner olarak çalışır, dışarıya port açmaz;
 greylisting kapalıdır.
 
+### Yönlendirme
+
+Bir hesaba dış adresler tanımlanınca gelen her mailin bir kopyası o adreslere gider:
+
+```http
+PATCH /v1/accounts/:id
+{ "forwarding": { "to": ["ali@gmail.com"], "keep_copy": true } }
+```
+
+`keep_copy: false` ise mail hesapta tutulmaz (yönlendirme kuyruğa alınamazsa, örneğin günlük limit
+dolduysa, mail yine hesaba konur). `"forwarding": null` kapatır. Hesap başına en fazla
+`FORWARD_MAX_TARGETS` (5) adres.
+
+- Mail değiştirilmeden, yalnızca bizim iz başlıklarımızla gider; göndericinin DKIM imzası bozulmaz,
+  üstüne uygulama alan adının DKIM imzası eklenir. Gönderim normal giden kuyruktan geçer: günlük
+  limit, ısınma temposu ve suppression listesi geçerlidir.
+- Zarf göndericisi SRS ile yeniden yazılır (`SRS0=hash=tt=domain=local@<uygulama alan adı>`), böylece
+  sonraki sunucuda SPF geçer. Anahtar `SRS_SECRET` (yoksa `ADMIN_TOKEN`'dan türetilir), adresler 21
+  gün geçerlidir. Geçerli SRS adresine gelen geri dönüşler kabul edilip atılır, sahte olanlar `550`.
+- Junk'a düşen mail, boş göndericili mail (bounce) ve bu hesaptan zaten geçmiş mail (`Delivered-To`
+  döngüsü) ya da 25'ten fazla `Received` başlığı olan mail yönlendirilmez.
+
 ## Giden mail (Resend ve Stalwart relay'inin yerine)
 
 Giden mailler kuyruğa alınır (`outbound_messages`, alıcı başına `outbound_recipients`), app domaininin
