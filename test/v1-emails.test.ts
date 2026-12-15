@@ -95,6 +95,20 @@ describe('POST /v1/emails', () => {
     expect(tooMany.status).toBe(422)
   })
 
+  it('does not let subject or header values inject headers', async () => {
+    const { send } = await setup()
+    const res = await send({
+      ...basic,
+      subject: 'Merhaba\r\nBcc: evil@example.com',
+      headers: { 'X-Order': '42\r\nX-Injected: yes' },
+    })
+    expect(res.status).toBe(200)
+    const raw = await rawOf((await res.json()).id)
+    const head = raw.split('\r\n\r\n')[0] ?? ''
+    expect(head).not.toMatch(/^Bcc:/im)
+    expect(head).not.toMatch(/^X-Injected:/im)
+  })
+
   it('keeps a copy in the Sent mailbox when the sender is an account', async () => {
     const { key, send } = await setup()
     const acc = await t.request('POST', '/v1/accounts', { token: key, body: { local_part: 'ali' } })
