@@ -163,6 +163,29 @@ describe('JMAP EmailSubmission', () => {
     })
     expect(q.ids).toEqual([created.id])
 
+    // Filter operators (Bulwark prunes old records with an OR filter).
+    const future = new Date(Date.now() + 3600_000).toISOString()
+    const [[, or], [, not]] = await s.sub([
+      [
+        'EmailSubmission/query',
+        {
+          accountId: s.account.id,
+          filter: { operator: 'OR', conditions: [{ before: future }, { undoStatus: 'canceled' }] },
+        },
+        'or',
+      ],
+      [
+        'EmailSubmission/query',
+        {
+          accountId: s.account.id,
+          filter: { operator: 'NOT', conditions: [{ emailIds: [emailId] }] },
+        },
+        'not',
+      ],
+    ])
+    expect(or.ids).toEqual([created.id])
+    expect(not.ids).toEqual([])
+
     const [[, undo]] = await s.sub([
       [
         'EmailSubmission/set',

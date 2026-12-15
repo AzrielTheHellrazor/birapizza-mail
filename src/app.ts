@@ -125,20 +125,22 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/v1/magic-links', v1MagicLinkRoutes(new MagicLinkService(db, emails, queue)))
   app.route('/v1/webhooks', v1WebhookRoutes(new WebhookService(db)))
 
-  // JMAP service discovery (RFC 8620 section 2.2).
-  app.get('/.well-known/jmap', (c) => c.redirect('/jmap/session', 301))
-  app.route(
-    '/jmap',
-    jmapRoutes({
-      db,
-      store,
-      blobs,
-      logger,
-      queue,
-      listen,
-      maxMessageBytes: config.MAX_MESSAGE_BYTES,
-    }),
+  const jmap = jmapRoutes({
+    db,
+    store,
+    blobs,
+    logger,
+    queue,
+    listen,
+    maxMessageBytes: config.MAX_MESSAGE_BYTES,
+  })
+  // JMAP service discovery (RFC 8620 section 2.2). Answered directly instead of with a
+  // redirect: browsers refuse to follow a redirect on a CORS preflight, and web clients
+  // (Bulwark) send Authorization from another origin.
+  app.on(['GET', 'OPTIONS'], '/.well-known/jmap', (c) =>
+    jmap.fetch(new Request(new URL('/session', c.req.url), c.req.raw)),
   )
+  app.route('/jmap', jmap)
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Route not found' } }, 404))
   app.onError((err, c) => {
