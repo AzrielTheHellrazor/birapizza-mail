@@ -131,7 +131,14 @@ boyut, keyword, thread keyword, ek, gönderen/alıcı/konu araması; `collapseTh
 `/jmap/download/{accountId}/{blobId}/{name}?accept={type}`. Bir parçanın blobId'si `<mesaj blobId>_<parça no>`
 biçimindedir.
 
-Henüz yok: `/changes` ve gerçek state değerleri, yazma (`/set`, `Email/import`, yükleme), gönderme
+**Değişiklik takibi:** `Mailbox/changes`, `Email/changes` ve `Thread/changes` desteklenir. Değişiklikler
+veritabanı tetikleyicileriyle `jmap_changes` tablosuna yazılır, yani MX, API, JMAP ve Sent kopyası dahil her
+yazma yolu kapsanır. Bir tipin state'i o hesaptaki en yüksek `modseq`'tir. Aynı hesabın yazmaları
+transaction kilidiyle sıraya girer, böylece geç commit olan bir değişiklik atlanmaz. Sadece okunmamış ve
+toplam sayıları değişen klasörler `updatedProperties` ile bildirilir. `/queryChanges` desteklenmez
+(`cannotCalculateChanges`); istemci sorguyu yeniden çalıştırır.
+
+Henüz yok: yazma (`/set`, `Email/import`, yükleme), gönderme
 (`EmailSubmission`), anlık bildirim (EventSource) ve gövde içinde tam metin arama (`body` filtresi şimdilik
 yalnızca önizlemede arar).
 
