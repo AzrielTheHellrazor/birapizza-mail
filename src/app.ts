@@ -12,11 +12,13 @@ import { jmapRoutes } from './routes/jmap.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
+import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { EmailService } from './services/emails.js'
+import { InviteService } from './services/invites.js'
 import { MessageStore } from './services/messages.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
@@ -37,6 +39,7 @@ export function createApp({ db, config, logger, blobs, listen }: AppDeps) {
   const store = new MessageStore(db, blobs)
   const accounts = new AccountService(db, store)
   const queue = new OutboundQueue(db, blobs)
+  const invites = new InviteService(db, accounts)
   const emails = new EmailService(db, queue, store, logger)
   const app = new Hono<AppEnv>()
 
@@ -65,6 +68,8 @@ export function createApp({ db, config, logger, blobs, listen }: AppDeps) {
 
   app.route('/admin/feedback', adminFeedbackRoutes(db))
 
+  // Public: invite holders have no API key. Must stay above the API key middleware.
+  app.route('/v1/signup', v1SignupRoutes(invites))
   app.use('/v1/*', appAuth(apps))
   app.route('/v1/app', v1AppRoutes())
   app.route(
@@ -73,6 +78,7 @@ export function createApp({ db, config, logger, blobs, listen }: AppDeps) {
   )
   app.route('/v1/accounts', v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES))
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
+  app.route('/v1/invites', v1InviteRoutes(invites))
   app.route('/v1/webhooks', v1WebhookRoutes(new WebhookService(db)))
 
   // JMAP service discovery (RFC 8620 section 2.2).

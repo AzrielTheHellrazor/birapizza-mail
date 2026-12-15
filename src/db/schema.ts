@@ -447,3 +447,44 @@ export const jmapSubmissions = pgTable(
   },
   (t) => [index('jmap_submissions_account_idx').on(t.accountId, t.sendAt)],
 )
+
+/** Invite code: lets someone without an API key open one account in the app (`POST /v1/signup`). */
+export const inviteCodes = pgTable(
+  'invite_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the normalized code. The code itself is shown once at creation. */
+    codeHash: text('code_hash').notNull().unique(),
+    /** First characters of the code, to recognise it in lists. */
+    hint: text('hint').notNull(),
+    note: text('note'),
+    /** When set, the invite can only open this address. */
+    localPart: text('local_part'),
+    maxUses: integer('max_uses').notNull().default(1),
+    uses: integer('uses').notNull().default(0),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('invite_codes_app_id_idx').on(t.appId)],
+)
+
+/** Which account each use of an invite created. */
+export const inviteRedemptions = pgTable(
+  'invite_redemptions',
+  {
+    inviteId: uuid('invite_id')
+      .notNull()
+      .references(() => inviteCodes.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.inviteId, t.accountId] })],
+)
+
+export type InviteCode = typeof inviteCodes.$inferSelect

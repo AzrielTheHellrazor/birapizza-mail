@@ -56,6 +56,10 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET/PATCH/DELETE | `/v1/webhooks/:id` | app anahtarı | Detay, `{ url?, events?, enabled? }`, sil |
 | POST | `/v1/webhooks/:id/rotate-secret` | app anahtarı | Yeni imza anahtarı |
 | GET | `/v1/webhooks/:id/deliveries?limit=` | app anahtarı | Son gönderimler, durum ve hata ile |
+| POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at? }` → `code` bir kez döner |
+| GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
+| GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
+| POST | `/v1/signup` | yok (davet kodu) | Kodla hesap aç `{ code, local_part?, password, display_name? }` |
 
 Askıya alınmış (`suspended`) bir app'in anahtarları `403` alır.
 
@@ -66,6 +70,19 @@ Hesap adresi `<local_part>@<slug>.mail.bira.pizza` olur. `local_part` küçük h
 Her hesap Inbox, Drafts, Sent, Junk, Trash, Archive klasörleriyle açılır. Mail modeli JMAP'e (RFC 8621)
 yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flagged`, ...) ile işaretlenir ve
 `thread_id` ile konuşmalara gruplanır. Ham mail `BLOB_DIR` altında SHA-256 adıyla bir kez saklanır.
+
+### Davet kodları
+
+App, API anahtarıyla davet kodu üretir (`XXXX-XXXX-XXXX`, karışan harfler yok; küçük harf, boşluk ve
+`O`/`I`/`L` yazım hataları tolere edilir). Kodu alan kişi API anahtarı olmadan `POST /v1/signup` ile
+kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak saklanır.
+
+- `max_uses` (varsayılan 1) aşılamaz, eşzamanlı kayıtlarda da. Adres doluysa ya da kayıt başka bir
+  nedenle olmazsa kullanım geri verilir.
+- `local_part` verilirse davet sadece o adresi açar; `expires_at` sonrası ve iptal edilen kodlar `403
+  invalid_invite` alır. Askıdaki app'lerin kodları da çalışmaz.
+- Aynı istemciden 15 dakikada 10 geçersiz kod denemesinden sonra `429` (istemci IP'si Traefik'in
+  eklediği son `X-Forwarded-For` değeri).
 
 ## Gönderme API'si (Resend yerine)
 
