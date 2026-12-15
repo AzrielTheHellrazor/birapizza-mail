@@ -23,6 +23,15 @@ const ConfigSchema = z.object({
   /** PEM files for STARTTLS on the inbound listener (both or neither). */
   SMTP_TLS_KEY_FILE: z.string().min(1).optional(),
   SMTP_TLS_CERT_FILE: z.string().min(1).optional(),
+  /** Verify SPF, DKIM and DMARC on inbound mail; DMARC p=reject is refused, quarantine goes to Junk. */
+  SMTP_INBOUND_AUTH: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Open inbound connections per client IPv4 address or IPv6 /64. */
+  SMTP_INBOUND_MAX_CONN_PER_IP: z.coerce.number().int().min(1).max(1000).default(10),
+  /** New inbound connections per client per minute. */
+  SMTP_INBOUND_CONN_PER_MINUTE: z.coerce.number().int().min(1).max(10000).default(60),
   /** Run the outbound delivery worker in this process. */
   OUTBOUND_ENABLED: z
     .enum(['true', 'false'])

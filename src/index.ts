@@ -44,6 +44,11 @@ const smtp =
         accounts: new AccountService(db, store),
         store,
         logger,
+        authChecks: config.SMTP_INBOUND_AUTH ? {} : undefined,
+        ipLimits: {
+          maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
+          connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
+        },
         onDelivered: ({ accountId, messageId, raw }) => {
           recordReceived(db, accountId, messageId).catch((err) =>
             logger.error('could not queue email.received', { error: String(err) }),

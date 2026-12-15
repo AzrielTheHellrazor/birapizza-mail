@@ -126,7 +126,20 @@ mail kabul eder. Yalnızca aktif app'lerin var olan hesaplarına gelen mail alı
 `Delivered-To` ve `Received` başlıkları eklenerek alıcının Inbox'ına yazılır. Bu dinleyicide AUTH
 yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır.
 
-Henüz yok: SPF/DKIM/DMARC doğrulama, spam filtresi ve bağlantı hız sınırı.
+**Doğrulama (`SMTP_INBOUND_AUTH`, varsayılan açık):** her mail için SPF, DKIM, ARC ve DMARC kontrol
+edilir (mailauth) ve sonuç `Authentication-Results` ile `Received-SPF` başlıkları olarak eklenir. Gönderenin
+sahte olarak eklediği, bizim host adımızı taşıyan `Authentication-Results` başlıkları silinir. DMARC `fail`
+olduğunda domainin politikası uygulanır: `p=reject` mail `550 5.7.1` ile reddedilir (geçerli bir ARC zinciri
+varsa, yani bir forwarder ya da liste hizalamayı bozduysa Junk'a düşer), `p=quarantine` Junk klasörüne,
+`p=none` Inbox'a gider. DNS geçici hatası (`temperror`) maili hiçbir zaman reddetmez; SPF ya da DKIM
+hatası tek başına teslimatı değiştirmez, karar spam filtresine kalır.
+
+**Bağlantı sınırı:** bir IPv4 adresi ya da IPv6 /64 en fazla `SMTP_INBOUND_MAX_CONN_PER_IP` (10) açık
+bağlantı ve dakikada `SMTP_INBOUND_CONN_PER_MINUTE` (60) yeni bağlantı açabilir; fazlası
+`421 4.7.0` alır ve sonra tekrar dener. Docker'da çalışırken kaynak IP'nin korunması gerekir (userland
+proxy değil, iptables DNAT ya da host network), yoksa tüm mail aynı IP'den geliyor görünür.
+
+Henüz yok: spam filtresi (Rspamd yan konteyner olarak gelecek).
 
 ## Giden mail (Resend ve Stalwart relay'inin yerine)
 
