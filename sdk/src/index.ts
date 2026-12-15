@@ -1,0 +1,315 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+/** API error, as returned in `{ error }`. */
+export interface BiraMailError {
+  /** HTTP status, or 0 when the request never got a response. */
+  statusCode: number
+  /** Stable machine-readable code, e.g. `validation_error`, `daily_limit_reached`. */
+  name: string
+  message: string
+  details?: unknown
+}
+
+/** Every call resolves to `{ data, error }` (the Resend SDK convention); it never throws for API errors. */
+export type Result<T> = { data: T; error: null } | { data: null; error: BiraMailError }
+
+export interface Tag {
+  name: string
+  value: string
+}
+
+export interface Attachment {
+  filename: string
+  /** File content: a Buffer/Uint8Array, or a base64 string. */
+  content: Uint8Array | string
+  contentType?: string
+}
+
+export interface SendEmailOptions {
+  from: string
+  to: string | string[]
+  subject: string
+  cc?: string | string[]
+  bcc?: string | string[]
+  replyTo?: string | string[]
+  html?: string
+  text?: string
+  headers?: Record<string, string>
+  attachments?: Attachment[]
+  tags?: Tag[]
+  /** ISO 8601 date or a Date, at most 30 days ahead. */
+  scheduledAt?: string | Date
+}
+
+export type BatchEmailOptions = Omit<SendEmailOptions, 'attachments' | 'scheduledAt'>
+
+export interface RequestOptions {
+  /** Makes the call safe to retry: the same key returns the first response for 24 hours. */
+  idempotencyKey?: string
+}
+
+export interface Email {
+  object: 'email'
+  id: string
+  from: string
+  to: string[]
+  cc: string[]
+  bcc: string[]
+  reply_to: string[]
+  subject: string | null
+  tags: Tag[]
+  message_id: string | null
+  created_at: string
+  scheduled_at: string | null
+  last_event: string | null
+  recipients?: {
+    address: string
+    status: 'queued' | 'delivered' | 'bounced' | 'suppressed' | 'canceled'
+    attempts: number
+    last_response: string | null
+    updated_at: string
+  }[]
+}
+
+export interface Account {
+  id: string
+  address: string
+  local_part: string
+  display_name: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type WebhookEventType =
+  | 'email.sent'
+  | 'email.scheduled'
+  | 'email.delivered'
+  | 'email.delivery_delayed'
+  | 'email.bounced'
+  | 'email.suppressed'
+  | 'email.canceled'
+  | 'email.received'
+
+export interface Webhook {
+  id: string
+  url: string
+  events: WebhookEventType[]
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface WebhookEvent<T = Record<string, unknown>> {
+  type: WebhookEventType
+  created_at: string
+  data: T
+}
+
+export interface ClientOptions {
+  /** Defaults to `BIRAMAIL_BASE_URL` or https://api.mail.bira.pizza. */
+  baseUrl?: string
+  /** Custom fetch (tests, proxies). */
+  fetch?: typeof fetch
+}
+
+const toBase64 = (c: Uint8Array | string) =>
+  typeof c === 'string' ? c : Buffer.from(c).toString('base64')
+
+function emailBody(o: SendEmailOptions | BatchEmailOptions) {
+  const full = o as SendEmailOptions
+  return {
+    from: o.from,
+    to: o.to,
+    subject: o.subject,
+    cc: o.cc,
+    bcc: o.bcc,
+    reply_to: o.replyTo,
+    html: o.html,
+    text: o.text,
+    headers: o.headers,
+    tags: o.tags,
+    attachments: full.attachments?.map((a) => ({
+      filename: a.filename,
+      content: toBase64(a.content),
+      content_type: a.contentType,
+    })),
+    scheduled_at:
+      full.scheduledAt instanceof Date ? full.scheduledAt.toISOString() : full.scheduledAt,
+  }
+}
+
+/** Client for the biramail API. `new BiraMail(process.env.BIRAMAIL_API_KEY)`. */
+export class BiraMail {
+  private readonly baseUrl: string
+  private readonly fetchImpl: typeof fetch
+
+  constructor(
+    private readonly apiKey: string,
+    opts: ClientOptions = {},
+  ) {
+    if (!apiKey) throw new Error('BiraMail: missing API key')
+    this.baseUrl = (
+      opts.baseUrl ??
+      process.env.BIRAMAIL_BASE_URL ??
+      'https://api.mail.bira.pizza'
+    ).replace(/\/+$/, '')
+    this.fetchImpl = opts.fetch ?? fetch
+  }
+
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    opts: RequestOptions = {},
+  ): Promise<Result<T>> {
+    const headers: Record<string, string> = { authorization: `Bearer ${this.apiKey}` }
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    if (opts.idempotencyKey) headers['idempotency-key'] = opts.idempotencyKey
+    let res: Response
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    } catch (err) {
+      return { data: null, error: { statusCode: 0, name: 'network_error', message: String(err) } }
+    }
+    if (res.status === 204) return { data: null as T, error: null }
+    const json = (await res.json().catch(() => null)) as {
+      error?: { code: string; message: string; details?: unknown }
+    } | null
+    if (!res.ok) {
+      return {
+        data: null,
+        error: {
+          statusCode: res.status,
+          name: json?.error?.code ?? 'http_error',
+          message: json?.error?.message ?? `HTTP ${res.status}`,
+          details: json?.error?.details,
+        },
+      }
+    }
+    return { data: json as T, error: null }
+  }
+
+  readonly emails = {
+    send: (email: SendEmailOptions, opts?: RequestOptions) =>
+      this.request<{ id: string }>('POST', '/v1/emails', emailBody(email), opts),
+    get: (id: string) => this.request<Email>('GET', `/v1/emails/${encodeURIComponent(id)}`),
+    list: (q: { limit?: number; cursor?: string } = {}) => {
+      const params = new URLSearchParams()
+      if (q.limit) params.set('limit', String(q.limit))
+      if (q.cursor) params.set('cursor', q.cursor)
+      const qs = params.size ? `?${params}` : ''
+      return this.request<{ object: 'list'; data: Email[]; next_cursor: string | null }>(
+        'GET',
+        `/v1/emails${qs}`,
+      )
+    },
+    update: (id: string, patch: { scheduledAt: string | Date }) =>
+      this.request<Email>('PATCH', `/v1/emails/${encodeURIComponent(id)}`, {
+        scheduled_at:
+          patch.scheduledAt instanceof Date ? patch.scheduledAt.toISOString() : patch.scheduledAt,
+      }),
+    cancel: (id: string) =>
+      this.request<Email>('POST', `/v1/emails/${encodeURIComponent(id)}/cancel`),
+  }
+
+  readonly batch = {
+    send: (emails: BatchEmailOptions[], opts?: RequestOptions) =>
+      this.request<{ data: { id: string }[] }>(
+        'POST',
+        '/v1/emails/batch',
+        emails.map(emailBody),
+        opts,
+      ),
+  }
+
+  readonly accounts = {
+    create: (a: { localPart: string; displayName?: string; password?: string }) =>
+      this.request<{ account: Account; password?: string }>('POST', '/v1/accounts', {
+        local_part: a.localPart,
+        display_name: a.displayName,
+        password: a.password,
+      }),
+    list: (q: { limit?: number; cursor?: string } = {}) => {
+      const params = new URLSearchParams()
+      if (q.limit) params.set('limit', String(q.limit))
+      if (q.cursor) params.set('cursor', q.cursor)
+      const qs = params.size ? `?${params}` : ''
+      return this.request<{ accounts: Account[]; next_cursor: string | null }>(
+        'GET',
+        `/v1/accounts${qs}`,
+      )
+    },
+    get: (id: string) =>
+      this.request<{ account: Account }>('GET', `/v1/accounts/${encodeURIComponent(id)}`),
+    update: (id: string, patch: { displayName?: string | null; password?: string }) =>
+      this.request<{ account: Account }>('PATCH', `/v1/accounts/${encodeURIComponent(id)}`, {
+        display_name: patch.displayName,
+        password: patch.password,
+      }),
+    remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
+  }
+
+  readonly webhooks = {
+    create: (w: { url: string; events: WebhookEventType[] }) =>
+      this.request<{ webhook: Webhook; secret: string }>('POST', '/v1/webhooks', w),
+    list: () => this.request<{ webhooks: Webhook[] }>('GET', '/v1/webhooks'),
+    get: (id: string) =>
+      this.request<{ webhook: Webhook }>('GET', `/v1/webhooks/${encodeURIComponent(id)}`),
+    update: (id: string, patch: { url?: string; events?: WebhookEventType[]; enabled?: boolean }) =>
+      this.request<{ webhook: Webhook }>('PATCH', `/v1/webhooks/${encodeURIComponent(id)}`, patch),
+    rotateSecret: (id: string) =>
+      this.request<{ secret: string }>(
+        'POST',
+        `/v1/webhooks/${encodeURIComponent(id)}/rotate-secret`,
+      ),
+    remove: (id: string) => this.request<null>('DELETE', `/v1/webhooks/${encodeURIComponent(id)}`),
+  }
+}
+
+type HeaderSource = Headers | Record<string, string | string[] | undefined>
+
+function header(h: HeaderSource, name: string): string | undefined {
+  if (typeof (h as Headers).get === 'function') return (h as Headers).get(name) ?? undefined
+  const v = (h as Record<string, string | string[] | undefined>)[name]
+  return Array.isArray(v) ? v[0] : v
+}
+
+/**
+ * Verifies a webhook request and returns the parsed event. Pass the raw body exactly as received
+ * and the request headers (`webhook-*` or `svix-*`). Throws if the signature is invalid or older
+ * than `toleranceSeconds` (default 5 minutes).
+ */
+export function verifyWebhook<T = Record<string, unknown>>(
+  payload: string,
+  headers: HeaderSource,
+  secret: string,
+  opts: { toleranceSeconds?: number; now?: number } = {},
+): WebhookEvent<T> {
+  const id = header(headers, 'webhook-id') ?? header(headers, 'svix-id')
+  const ts = header(headers, 'webhook-timestamp') ?? header(headers, 'svix-timestamp')
+  const sigs = header(headers, 'webhook-signature') ?? header(headers, 'svix-signature')
+  if (!id || !ts || !sigs) throw new Error('BiraMail webhook: missing signature headers')
+  const timestamp = Number(ts)
+  const now = opts.now ?? Math.floor(Date.now() / 1000)
+  if (!Number.isInteger(timestamp) || Math.abs(now - timestamp) > (opts.toleranceSeconds ?? 300)) {
+    throw new Error('BiraMail webhook: timestamp outside tolerance')
+  }
+  const key = Buffer.from(secret.startsWith('whsec_') ? secret.slice(6) : secret, 'base64')
+  const expected = Buffer.from(
+    createHmac('sha256', key).update(`${id}.${timestamp}.${payload}`).digest('base64'),
+  )
+  const ok = sigs.split(' ').some((part) => {
+    const [version, sig] = part.split(',')
+    if (version !== 'v1' || !sig) return false
+    const given = Buffer.from(sig)
+    return given.length === expected.length && timingSafeEqual(given, expected)
+  })
+  if (!ok) throw new Error('BiraMail webhook: invalid signature')
+  return JSON.parse(payload) as WebhookEvent<T>
+}
+
+export default BiraMail

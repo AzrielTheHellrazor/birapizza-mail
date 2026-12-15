@@ -111,6 +111,11 @@ secret'tır.
 2xx dışındaki yanıtlar ve 10 saniyelik zaman aşımı yeniden denenir (5 sn, 30 sn, 2 dk, 10 dk, 30 dk,
 1 sa, 2 sa, 4 sa, 8 sa); sonra gönderim `failed` olur. Yönlendirmeler izlenmez.
 
+## SDK
+
+`sdk/` altında TypeScript istemcisi (`@birapizza/mail`): gönderme, batch, durum, hesaplar,
+webhook yönetimi ve `verifyWebhook`. Ayrıntılar: [sdk/README.md](sdk/README.md).
+
 ## Gelen mail (SMTP)
 
 Servis `SMTP_INBOUND_PORT` (varsayılan 2525, üretimde host'un 25'i buraya yönlendirilir) üzerinde MX olarak
