@@ -37,9 +37,15 @@ export async function setupTestApp() {
   const request = async (
     method: string,
     path: string,
-    opts: { token?: string; body?: unknown; raw?: string | Buffer; contentType?: string } = {},
+    opts: {
+      token?: string
+      body?: unknown
+      raw?: string | Buffer
+      contentType?: string
+      headers?: Record<string, string>
+    } = {},
   ): Promise<TestResponse> => {
-    const headers: Record<string, string> = {}
+    const headers: Record<string, string> = { ...opts.headers }
     if (opts.token) headers.authorization = `Bearer ${opts.token}`
     let body: string | Uint8Array | undefined
     if (opts.raw !== undefined) {
@@ -74,7 +80,7 @@ export async function setupTestApp() {
     admin,
     reset: () =>
       db.execute(
-        sql`truncate table email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
+        sql`truncate table idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
       ),
     close,
   }
