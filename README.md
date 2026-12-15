@@ -252,7 +252,7 @@ mail kabul eder. Yalnızca aktif app'lerin var olan hesaplarına gelen mail alı
 (`ali+haber@...`) `ali@...` hesabına gider. Bilinmeyen kullanıcı `550 5.1.1`, başka domain
 `550 5.7.1` (relay yok), askıdaki app `550 5.2.1`, büyük mail `552` alır. Mail, `Return-Path`,
 `Delivered-To` ve `Received` başlıkları eklenerek alıcının Inbox'ına yazılır. Bu dinleyicide AUTH
-yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır.
+yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır. Aynı anahtar/sertifika çifti submission ve IMAP için de kullanılır; servis dosyaları saatte bir kontrol eder ve yenilenen sertifikayı yeniden başlatmadan yükler (bozuk dosyada eskisiyle devam eder).
 
 **Doğrulama (`SMTP_INBOUND_AUTH`, varsayılan açık):** her mail için SPF, DKIM, ARC ve DMARC kontrol
 edilir (mailauth) ve sonuç `Authentication-Results` ile `Received-SPF` başlıkları olarak eklenir. Gönderenin
