@@ -57,6 +57,49 @@ const ConfigSchema = z.object({
   SRS_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
   /** Most forwarding addresses per account. */
   FORWARD_MAX_TARGETS: z.coerce.number().int().min(0).max(50).default(5),
+  /** Public base URL of this API (unsubscribe links). Default: https://api.<MAIL_BASE_DOMAIN> */
+  PUBLIC_API_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
+  /** Scan outgoing mail with Rspamd (needs RSPAMD_URL); high scores are refused with 422. */
+  OUTBOUND_SPAM_SCAN: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Outgoing mail scoring at least this much is refused (Rspamd's own "reject" always is). */
+  OUTBOUND_SPAM_REJECT_SCORE: z.coerce.number().min(1).max(100).default(10),
+  /** Auto-pause an app above this 24h bounce rate / complaint rate, once it sent GUARD_MIN_SAMPLE. */
+  GUARD_MAX_BOUNCE_RATE: z.coerce.number().gt(0).max(1).default(0.05),
+  GUARD_MAX_COMPLAINT_RATE: z.coerce.number().gt(0).max(1).default(0.001),
+  GUARD_MIN_SAMPLE: z.coerce.number().int().min(1).default(20),
+  /** Alert when an app/account sends this many times its usual hourly volume (and >= GUARD_SPIKE_MIN). */
+  GUARD_SPIKE_FACTOR: z.coerce.number().min(2).default(10),
+  GUARD_SPIKE_MIN: z.coerce.number().int().min(1).default(100),
+  /** Our outbound IPs, comma separated, for blocklist monitoring. Empty: no monitoring. */
+  OUTBOUND_IPS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+  /** Domains to check on the Spamhaus DBL (comma separated). Default: MAIL_BASE_DOMAIN. */
+  BLOCKLIST_DOMAINS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+  /** Spamhaus Data Query Service key (free account). Unset: Spamhaus is not checked. */
+  SPAMHAUS_DQS_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(8).optional()),
+  BLOCKLIST_CHECK_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+  /** ntfy server and topic for operator alerts. Unset: alerts are only logged. */
+  NTFY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
+  NTFY_TOPIC: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
+  NTFY_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 })
 
@@ -73,6 +116,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(
       'Invalid configuration:\n  SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE go together',
     )
+  }
+  if (Boolean(cfg.NTFY_URL) !== Boolean(cfg.NTFY_TOPIC)) {
+    throw new Error('Invalid configuration:\n  NTFY_URL and NTFY_TOPIC go together')
   }
   return cfg
 }
