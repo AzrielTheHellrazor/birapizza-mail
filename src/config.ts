@@ -16,6 +16,13 @@ const ConfigSchema = z.object({
     .int()
     .min(1024)
     .default(25 * 1024 * 1024),
+  /** Inbound MX listener port (25 in production). 0 disables it. */
+  SMTP_INBOUND_PORT: z.coerce.number().int().min(0).max(65535).default(2525),
+  /** Host name in the SMTP banner and Received headers. Defaults to MAIL_BASE_DOMAIN. */
+  SMTP_HOSTNAME: z.string().min(1).optional(),
+  /** PEM files for STARTTLS on the inbound listener (both or neither). */
+  SMTP_TLS_KEY_FILE: z.string().min(1).optional(),
+  SMTP_TLS_CERT_FILE: z.string().min(1).optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 })
 
@@ -27,5 +34,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n')
     throw new Error(`Invalid configuration:\n${issues}`)
   }
-  return parsed.data
+  const cfg = parsed.data
+  if (Boolean(cfg.SMTP_TLS_KEY_FILE) !== Boolean(cfg.SMTP_TLS_CERT_FILE)) {
+    throw new Error(
+      'Invalid configuration:\n  SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE go together',
+    )
+  }
+  return cfg
 }
