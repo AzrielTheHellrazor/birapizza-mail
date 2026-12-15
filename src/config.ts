@@ -101,6 +101,13 @@ const ConfigSchema = z.object({
   NTFY_TOPIC: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   NTFY_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  /** Store info+ log events in the database for the admin log screen. */
+  LOG_STORE: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Delete stored log events after this many days (0 keeps them). */
+  LOG_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(30),
 })
 
 export type Config = z.infer<typeof ConfigSchema>

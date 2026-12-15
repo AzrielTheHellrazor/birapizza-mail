@@ -338,11 +338,17 @@ export class DeliveryWorker {
         }
       }
     })
-    this.o.logger.info('outbound result', {
+    this.o.logger[status === 'bounced' ? 'warn' : 'info']('outbound result', {
+      app_id: message.appId,
+      account_id: message.accountId ?? undefined,
       message_id: message.id,
+      from: message.mailFrom,
+      to: r.address,
       recipient_domain: r.domain,
+      mx: mxHost,
       status,
       attempts,
+      response: response.slice(0, 300),
     })
     if (bounced && message.accountId) {
       await this.notifySender(message, r.address, response).catch((err) =>

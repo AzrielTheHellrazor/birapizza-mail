@@ -9,6 +9,7 @@ import { adminAuth, appAuth } from './middleware/auth.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
 import { adminFeedbackRoutes } from './routes/admin/feedback.js'
+import { adminLogRoutes } from './routes/admin/logs.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
@@ -69,6 +70,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
       path: c.req.path,
       status: c.res.status,
       duration_ms: Math.round(performance.now() - start),
+      app_id: c.var.app?.id,
     })
   })
 
@@ -85,6 +87,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   )
 
   app.route('/admin/feedback', adminFeedbackRoutes(db))
+  app.route('/admin/logs', adminLogRoutes(db))
 
   // Public: one-click unsubscribe links in mail (RFC 8058).
   app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))

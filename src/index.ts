@@ -9,6 +9,7 @@ import { runMigrations } from './db/migrate.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
 import { createLogger } from './lib/logger.js'
+import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
 import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
 import { ReputationGuard } from './outbound/guard.js'
@@ -25,11 +26,17 @@ import { WebhookDispatcher } from './webhooks/dispatcher.js'
 import { recordReceived } from './webhooks/events.js'
 
 const config = loadConfig()
-const logger = createLogger(config.LOG_LEVEL)
+const stdoutLogger = createLogger(config.LOG_LEVEL)
 const { db, listen, close } = createDb(config.DATABASE_URL)
 const blobs = new FsBlobStore(config.BLOB_DIR)
 
 await runMigrations(db)
+
+const logSink = config.LOG_STORE
+  ? new LogSink(db, { retentionDays: config.LOG_RETENTION_DAYS, fallback: stdoutLogger })
+  : undefined
+logSink?.start()
+const logger = logSink ? teeLogger(stdoutLogger, logSink) : stdoutLogger
 
 const alerter = new OpsAlerter(
   logger,
@@ -166,7 +173,7 @@ const shutdown = (signal: string) => {
   blocklists?.stop()
   void webhooks.stop()
   server.close(() => {
-    void close().finally(() => process.exit(0))
+    void (logSink?.stop() ?? Promise.resolve()).then(() => close()).finally(() => process.exit(0))
   })
 }
 process.on('SIGINT', () => shutdown('SIGINT'))

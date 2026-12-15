@@ -553,3 +553,31 @@ export const appDomains = pgTable(
 )
 
 export type AppDomain = typeof appDomains.$inferSelect
+
+/**
+ * Operational log (F10): every info+ event of the service, for the admin log screen.
+ * Not tenant-facing. Pruned after LOG_RETENTION_DAYS. No foreign keys: a log line must
+ * outlive the app or account it mentions.
+ */
+export const logEvents = pgTable(
+  'log_events',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    time: timestamp('time', { withTimezone: true }).notNull().defaultNow(),
+    /** info | warn | error */
+    level: text('level').notNull(),
+    /** http | smtp_in | outbound | webhook | jmap | system */
+    category: text('category').notNull(),
+    message: text('message').notNull(),
+    appId: uuid('app_id'),
+    accountId: uuid('account_id'),
+    fields: jsonb('fields').$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [
+    index('log_events_time_idx').on(t.time),
+    index('log_events_app_time_idx').on(t.appId, t.time),
+    index('log_events_category_time_idx').on(t.category, t.time),
+  ],
+)
+
+export type LogEvent = typeof logEvents.$inferSelect
