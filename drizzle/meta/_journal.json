@@ -50,6 +50,13 @@
       "when": 1797346852566,
       "tag": "0006_jmap_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797347042566,
+      "tag": "0007_jmap_uploads",
+      "breakpoints": true
     }
   ]
 }

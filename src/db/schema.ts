@@ -405,3 +405,18 @@ export const jmapChanges = pgTable(
   },
   (t) => [index('jmap_changes_account_type_modseq').on(t.accountId, t.type, t.modseq)],
 )
+
+/** Blobs a JMAP client uploaded (RFC 8620 section 6.1); an account may only use its own. */
+export const jmapUploads = pgTable(
+  'jmap_uploads',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    blobId: text('blob_id').notNull(),
+    type: text('type').notNull(),
+    size: integer('size').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.blobId] })],
+)
