@@ -14,6 +14,7 @@ import type { BlobStore } from '../store/blobs.js'
 import { recordEmailEvents } from '../webhooks/events.js'
 import { type MxResolver, NoMxError } from './mx.js'
 import { type DeliveryAttempt, deliverToHost, type RecipientResult } from './smtp-client.js'
+import { providerOf, type Throttle } from './throttle.js'
 
 /** Seconds to wait after the n-th failed attempt; the last value repeats. */
 export const RETRY_SCHEDULE = [60, 300, 900, 1800, 3600, 7200, 14_400, 28_800]
@@ -36,6 +37,10 @@ export interface WorkerOptions {
   pollIntervalMs?: number
   deliver?: (a: DeliveryAttempt) => Promise<RecipientResult[]>
   now?: () => Date
+  /** Warm-up and per-provider pacing; none means unlimited. */
+  throttle?: Throttle
+  /** Connect over IPv4 only (warm-up builds reputation on one address). */
+  ipv4Only?: boolean
 }
 
 /** Enhanced status codes that mean the address itself is bad: stop sending to it. */
@@ -53,11 +58,18 @@ function isHardBounce(response: string): boolean {
 export class DeliveryWorker {
   private timer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
-  private readonly o: Required<Omit<WorkerOptions, 'deliver' | 'now'>> &
-    Pick<WorkerOptions, 'deliver' | 'now'>
+  private readonly o: Required<Omit<WorkerOptions, 'deliver' | 'now' | 'throttle'>> &
+    Pick<WorkerOptions, 'deliver' | 'now' | 'throttle'>
 
   constructor(opts: WorkerOptions) {
-    this.o = { port: 25, batchSize: 50, concurrency: 4, pollIntervalMs: 2000, ...opts }
+    this.o = {
+      port: 25,
+      batchSize: 50,
+      concurrency: 4,
+      pollIntervalMs: 2000,
+      ipv4Only: false,
+      ...opts,
+    }
   }
 
   private now() {
@@ -123,6 +135,20 @@ export class DeliveryWorker {
     return this.o.db.select().from(outboundRecipients).where(inArray(outboundRecipients.id, ids))
   }
 
+  /** Throttled: unlock and retry at `at`, without counting an attempt. */
+  private async postpone(group: OutboundRecipient[], at: Date, reason: string) {
+    await this.o.db
+      .update(outboundRecipients)
+      .set({ lockedUntil: null, nextAttemptAt: at, lastResponse: `throttled: ${reason}` })
+      .where(
+        inArray(
+          outboundRecipients.id,
+          group.map((r) => r.id),
+        ),
+      )
+    this.o.logger.info('outbound throttled', { reason, recipients: group.length })
+  }
+
   /** After an unexpected error: unlock and try the group again in 5 minutes (no hot loop). */
   private async release(group: OutboundRecipient[]) {
     await this.o.db
@@ -149,8 +175,19 @@ export class DeliveryWorker {
 
     let results: RecipientResult[]
     let mxHost: string | null = null
+    let release: (() => void) | null = null
     try {
       const hosts = await this.o.resolveMx(first.domain)
+      const provider = providerOf(hosts[0]?.host ?? first.domain)
+      if (this.o.throttle) {
+        const admission = await this.o.throttle.acquire(provider, this.now())
+        if (!admission.ok) {
+          // Not an attempt: no event, no attempt count; just come back later.
+          await this.postpone(group, admission.retryAt, admission.reason)
+          return
+        }
+        release = admission.release
+      }
       results = group.map((r) => ({
         address: r.address,
         outcome: 'temp',
@@ -165,7 +202,13 @@ export class DeliveryWorker {
           mailFrom: message.mailFrom,
           recipients: group.map((r) => r.address),
           raw,
+          ipv4Only: this.o.ipv4Only,
         })
+        this.o.throttle?.report(
+          provider,
+          results.map((r) => r.response),
+          this.now(),
+        )
         // Try the next MX only when this one could not be reached or answered 4xx for everyone.
         if (results.some((r) => r.outcome !== 'temp')) break
       }
@@ -176,6 +219,8 @@ export class DeliveryWorker {
         outcome: perm ? 'perm' : 'temp',
         response: perm ? `5.1.2 ${(err as Error).message}` : `DNS: ${(err as Error).message}`,
       }))
+    } finally {
+      release?.()
     }
 
     for (const r of group) {
