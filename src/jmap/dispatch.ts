@@ -125,11 +125,14 @@ export async function dispatch(
         throw new MethodError('unknownMethod', `Unknown method ${name}`)
       }
       const args = resolveReferences(rawArgs, responses)
+      ctx.implicit.length = 0
       const result = await def.handler(args, ctx)
       responses.push([name, result, callId])
+      for (const [n, a] of ctx.implicit) responses.push([n, a, callId])
     } catch (err) {
       if (err instanceof MethodError) {
         responses.push(['error', err.toJSON(), callId])
+        ctx.implicit.length = 0
       } else {
         onUnexpected(err, name)
         responses.push(['error', { type: 'serverFail' }, callId])

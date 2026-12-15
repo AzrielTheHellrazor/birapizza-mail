@@ -33,7 +33,8 @@ export function createApp({ db, config, logger, blobs }: AppDeps) {
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN)
   const store = new MessageStore(db, blobs)
   const accounts = new AccountService(db, store)
-  const emails = new EmailService(db, new OutboundQueue(db, blobs), store, logger)
+  const queue = new OutboundQueue(db, blobs)
+  const emails = new EmailService(db, queue, store, logger)
   const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
@@ -72,7 +73,7 @@ export function createApp({ db, config, logger, blobs }: AppDeps) {
   app.get('/.well-known/jmap', (c) => c.redirect('/jmap/session', 301))
   app.route(
     '/jmap',
-    jmapRoutes({ db, store, blobs, logger, maxMessageBytes: config.MAX_MESSAGE_BYTES }),
+    jmapRoutes({ db, store, blobs, logger, queue, maxMessageBytes: config.MAX_MESSAGE_BYTES }),
   )
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Route not found' } }, 404))
