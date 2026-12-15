@@ -64,6 +64,13 @@
       "when": 1797347323048,
       "tag": "0008_jmap_submissions",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797347545354,
+      "tag": "0009_jmap_notify",
+      "breakpoints": true
     }
   ]
 }

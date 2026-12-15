@@ -152,8 +152,12 @@ ve `onSuccessDestroyEmail` (taslağı Sent'e taşımak için) aynı yanıtta ör
 `deliveryStatus` giden kuyruktaki alıcı durumlarından gelir; teslim olunca `EmailSubmission/changes` bunu
 bildirir. Gönderim geri alınamaz (`undoStatus` hep `final`), zamanlanmış gönderim yoktur.
 
-Henüz yok: anlık bildirim (EventSource) ve gövde içinde tam metin arama (`body` filtresi şimdilik yalnızca
-önizlemede arar).
+**Anlık bildirim:** `GET /jmap/eventsource?types=*&closeafter=no&ping=30` bağlantı açılınca mevcut state'leri,
+sonra her değişikliği `event: state` (StateChange) olarak gönderir. Değişiklik günlüğü Postgres `NOTIFY` ile
+haber verir; servis ilk push istemcisi gelince tek bir `LISTEN` bağlantısı açar. `ping` en az 10, en çok 300
+saniyedir; hesap başına en fazla 10 açık bağlantı.
+
+Henüz yok: gövde içinde tam metin arama (`body` filtresi şimdilik yalnızca önizlemede arar).
 
 ## Gelen mail (SMTP)
 

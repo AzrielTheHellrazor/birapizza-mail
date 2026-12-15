@@ -19,13 +19,13 @@ import { recordReceived } from './webhooks/events.js'
 
 const config = loadConfig()
 const logger = createLogger(config.LOG_LEVEL)
-const { db, close } = createDb(config.DATABASE_URL)
+const { db, listen, close } = createDb(config.DATABASE_URL)
 const blobs = new FsBlobStore(config.BLOB_DIR)
 
 await runMigrations(db)
 
 const server = serve(
-  { fetch: createApp({ db, config, logger, blobs }).fetch, port: config.PORT },
+  { fetch: createApp({ db, config, logger, blobs, listen }).fetch, port: config.PORT },
   (info) => logger.info('listening', { port: info.port }),
 )
 
