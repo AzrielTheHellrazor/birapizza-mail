@@ -70,31 +70,45 @@ function normalizeHeaders(headers: string): string {
 
 /**
  * Drops Authentication-Results fields that claim to come from us (RFC 8601 section 5), so a
- * sender cannot forge our verdict. Only the header block is touched.
+ * sender cannot forge our verdict.
  */
 export function stripForgedAuthResults(raw: Buffer, hostname: string): Buffer {
+  const id = hostname.toLowerCase()
+  return dropHeaderFields(raw, (name, value) => {
+    if (name !== 'authentication-results') return false
+    return /^\s*([^\s;]+)/.exec(value)?.[1]?.toLowerCase() === id
+  })
+}
+
+/**
+ * Removes header fields (with their folded lines) for which `drop(lowercase name, value)` is
+ * true. Only the header block is touched; returns the same buffer when nothing matched.
+ */
+export function dropHeaderFields(
+  raw: Buffer,
+  drop: (name: string, value: string) => boolean,
+): Buffer {
   const text = raw.toString('latin1')
   let end = text.indexOf('\r\n\r\n')
-  let sep = 4
+  let eol = '\r\n'
   if (end === -1) {
     end = text.indexOf('\n\n')
-    sep = 2
+    eol = '\n'
   }
   if (end === -1) return raw
-  const head = text.slice(0, end)
-  const lines = head.split(/\r?\n/)
   const fields: string[][] = []
-  for (const line of lines) {
-    if (/^[ \t]/.test(line) && fields.length > 0) fields[fields.length - 1]?.push(line)
+  for (const line of text.slice(0, end).split(/\r?\n/)) {
+    const last = fields[fields.length - 1]
+    if (/^[ \t]/.test(line) && last) last.push(line)
     else fields.push([line])
   }
-  const id = hostname.toLowerCase()
   const kept = fields.filter((f) => {
-    const m = /^authentication-results:\s*([^\s;]+)/i.exec(f.join(' '))
-    return !m || m[1]?.toLowerCase() !== id
+    const joined = f.join(' ')
+    const colon = joined.indexOf(':')
+    if (colon <= 0) return true
+    return !drop(joined.slice(0, colon).trim().toLowerCase(), joined.slice(colon + 1))
   })
   if (kept.length === fields.length) return raw
-  const eol = sep === 4 ? '\r\n' : '\n'
-  const newHead = kept.map((f) => f.join(eol)).join(eol)
-  return Buffer.concat([Buffer.from(newHead, 'latin1'), raw.subarray(end)])
+  const head = kept.map((f) => f.join(eol)).join(eol)
+  return Buffer.concat([Buffer.from(head, 'latin1'), raw.subarray(end)])
 }

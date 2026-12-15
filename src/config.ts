@@ -32,6 +32,9 @@ const ConfigSchema = z.object({
   SMTP_INBOUND_MAX_CONN_PER_IP: z.coerce.number().int().min(1).max(1000).default(10),
   /** New inbound connections per client per minute. */
   SMTP_INBOUND_CONN_PER_MINUTE: z.coerce.number().int().min(1).max(10000).default(60),
+  /** Rspamd scanner worker, e.g. http://rspamd:11333. Unset: no spam scanning. */
+  RSPAMD_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
+  RSPAMD_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(15_000),
   /** Run the outbound delivery worker in this process. */
   OUTBOUND_ENABLED: z
     .enum(['true', 'false'])

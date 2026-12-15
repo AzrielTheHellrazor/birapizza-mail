@@ -15,6 +15,7 @@ services:
     environment:
       PORT: "3000"
       BLOB_DIR: /var/lib/biramail/blobs
+      RSPAMD_URL: http://rspamd:11333
     volumes:
       - biramail-data:/var/lib/biramail
     depends_on:
@@ -49,6 +50,49 @@ services:
       retries: 10
     mem_limit: 512m
 
+  # Spam scanner for inbound mail. Only reachable on the stack's own network;
+  # if it is down the app accepts mail unscanned.
+  rspamd:
+    image: rspamd/rspamd:4.3
+    restart: unless-stopped
+    depends_on: [redis]
+    volumes:
+      - biramail-rspamd:/var/lib/rspamd
+    configs:
+      - source: rspamd-worker-normal
+        target: /etc/rspamd/local.d/worker-normal.inc
+      - source: rspamd-worker-controller
+        target: /etc/rspamd/local.d/worker-controller.inc
+      - source: rspamd-redis
+        target: /etc/rspamd/local.d/redis.conf
+      - source: rspamd-greylist
+        target: /etc/rspamd/local.d/greylist.conf
+    mem_limit: 512m
+
+  # Bayes statistics, fuzzy hashes and reputation for Rspamd.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --save 300 10 --maxmemory 200mb --maxmemory-policy allkeys-lru
+    volumes:
+      - biramail-redis:/data
+    mem_limit: 256m
+
+configs:
+  rspamd-worker-normal:
+    content: |
+      bind_socket = "*:11333";
+  rspamd-worker-controller:
+    content: |
+      bind_socket = "127.0.0.1:11334";
+  rspamd-redis:
+    content: |
+      servers = "redis:6379";
+  # Greylisting delays every first mail by minutes; off until we decide otherwise.
+  rspamd-greylist:
+    content: |
+      enabled = false;
+
 networks:
   proxy:
     external: true
@@ -58,3 +102,7 @@ volumes:
     name: biramail-data
   biramail-pg:
     name: biramail-pg
+  biramail-rspamd:
+    name: biramail-rspamd
+  biramail-redis:
+    name: biramail-redis

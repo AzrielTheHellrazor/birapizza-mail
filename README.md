@@ -139,7 +139,14 @@ bağlantı ve dakikada `SMTP_INBOUND_CONN_PER_MINUTE` (60) yeni bağlantı açab
 `421 4.7.0` alır ve sonra tekrar dener. Docker'da çalışırken kaynak IP'nin korunması gerekir (userland
 proxy değil, iptables DNAT ya da host network), yoksa tüm mail aynı IP'den geliyor görünür.
 
-Henüz yok: spam filtresi (Rspamd yan konteyner olarak gelecek).
+**Spam filtresi (Rspamd, `RSPAMD_URL`):** doğrulamadan geçen her mail, zarf bilgileriyle (IP, HELO,
+MAIL FROM, RCPT) Rspamd'nin `/checkv2` uç noktasına gönderilir. Rspamd'nin önerdiği eylem uygulanır:
+`no action` Inbox, `add header`/`rewrite subject` Junk, `greylist`/`soft reject` `451 4.7.1` (gönderen
+tekrar dener), `reject` `550 5.7.1`. Sonuç `X-Spam`, `X-Spam-Score`, `X-Rspamd-Action` ve
+`X-Rspamd-Symbols` başlıklarıyla yazılır; gönderenin koyduğu aynı adlı başlıklar silinir. Rspamd
+cevap vermezse ya da hata verirse (`RSPAMD_TIMEOUT_MS`, 15 sn) mail taranmadan kabul edilir.
+Üretimde Rspamd ve Redis aynı compose yığınında yan konteyner olarak çalışır, dışarıya port açmaz;
+greylisting kapalıdır.
 
 ## Giden mail (Resend ve Stalwart relay'inin yerine)
 
