@@ -64,7 +64,7 @@ sh /tmp/biramail-setup/deploy/server-setup.sh "<deploy public key>" api.mail.bir
 
 It creates the folder, generates the Postgres password and `ADMIN_TOKEN`,
 installs `deploy.sh` and adds the deploy key. Check that `TRAEFIK_ENTRYPOINT`
-in `.env` matches Traefik's HTTPS entrypoint name.
+in `.env` matches Traefik's HTTPS entrypoint name (`https` on the devserver).
 
 ### 2. DNS
 

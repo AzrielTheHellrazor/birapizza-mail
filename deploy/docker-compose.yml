@@ -32,7 +32,7 @@ services:
       traefik.enable: "true"
       traefik.docker.network: proxy
       traefik.http.routers.biramail.rule: Host(`${BIRAMAIL_HOST:-api.mail.bira.pizza}`)
-      traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-https}
       traefik.http.routers.biramail.tls.certresolver: letsencrypt
       traefik.http.services.biramail.loadbalancer.server.port: "3000"
 

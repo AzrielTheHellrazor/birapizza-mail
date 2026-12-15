@@ -45,7 +45,7 @@ if [ ! -f "$DIR/.env" ]; then
   cat > "$DIR/.env" <<EOT
 # Read by docker compose for variable substitution. deploy.sh updates BIRAMAIL_TAG.
 BIRAMAIL_HOST=$HOST
-TRAEFIK_ENTRYPOINT=websecure
+TRAEFIK_ENTRYPOINT=https
 BIRAMAIL_TAG=
 EOT
 fi
