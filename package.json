@@ -23,6 +23,7 @@
     "@hono/node-server": "^2.1.13",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.3",
+    "libmime": "^5.6.5",
     "mailauth": "^8.2.1",
     "mailparser": "^3.15.5",
     "nodemailer": "^10.6.7",

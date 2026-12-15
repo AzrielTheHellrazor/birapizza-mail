@@ -117,6 +117,24 @@ secret'tır.
 `sdk/` altında TypeScript istemcisi (`@birapizza/mail`): gönderme, batch, durum, hesaplar,
 webhook yönetimi ve `verifyWebhook`. Ayrıntılar: [sdk/README.md](sdk/README.md).
 
+## JMAP (masaüstü uygulaması ve webmail)
+
+Servis JMAP sunar (RFC 8620 çekirdek, RFC 8621 mail). İstemci `https://api.mail.bira.pizza/.well-known/jmap`
+adresinden session'ı bulur (`/jmap/session`'a yönlendirir). Giriş, hesabın mail adresi ve şifresiyle HTTP
+Basic'tir; her kullanıcı yalnızca kendi hesabını görür. Aynı adres için 15 dakikada 10 yanlış şifreden sonra
+adres kilitlenir (`429`). Başarılı girişler 5 dakika bellekte tutulur (her istekte scrypt çalışmasın diye);
+şifre değişince bu kayıt geçersiz olur.
+
+Şu an desteklenenler: `Core/echo`, `Mailbox/get`, `Mailbox/query`, `Thread/get`, `Email/get` (gövde yapısı,
+`textBody`/`htmlBody`/`attachments`, `bodyValues`, `header:*` biçimleri) ve `Email/query` (klasör, tarih,
+boyut, keyword, thread keyword, ek, gönderen/alıcı/konu araması; `collapseThreads`, sayfalama). Blob indirme:
+`/jmap/download/{accountId}/{blobId}/{name}?accept={type}`. Bir parçanın blobId'si `<mesaj blobId>_<parça no>`
+biçimindedir.
+
+Henüz yok: `/changes` ve gerçek state değerleri, yazma (`/set`, `Email/import`, yükleme), gönderme
+(`EmailSubmission`), anlık bildirim (EventSource) ve gövde içinde tam metin arama (`body` filtresi şimdilik
+yalnızca önizlemede arar).
+
 ## Gelen mail (SMTP)
 
 Servis `SMTP_INBOUND_PORT` (varsayılan 2525, üretimde host'un 25'i buraya yönlendirilir) üzerinde MX olarak
