@@ -1,0 +1,2 @@
+ALTER TABLE "mail_accounts" ADD COLUMN "forward_to" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "mail_accounts" ADD COLUMN "forward_keep_copy" boolean DEFAULT true NOT NULL;
