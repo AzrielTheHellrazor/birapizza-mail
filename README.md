@@ -50,6 +50,11 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/emails/:id` | app anahtarı | Mail durumu, `last_event` ve alıcı bazında durum |
 | PATCH | `/v1/emails/:id` | app anahtarı | Zamanlanmış maili ertele/öne al `{ scheduled_at }` |
 | POST | `/v1/emails/:id/cancel` | app anahtarı | Zamanlanmış maili iptal et |
+| POST | `/v1/webhooks` | app anahtarı | Webhook ekle `{ url, events }` → `secret` bir kez döner |
+| GET | `/v1/webhooks` | app anahtarı | Webhook'ları listele |
+| GET/PATCH/DELETE | `/v1/webhooks/:id` | app anahtarı | Detay, `{ url?, events?, enabled? }`, sil |
+| POST | `/v1/webhooks/:id/rotate-secret` | app anahtarı | Yeni imza anahtarı |
+| GET | `/v1/webhooks/:id/deliveries?limit=` | app anahtarı | Son gönderimler, durum ve hata ile |
 
 Askıya alınmış (`suspended`) bir app'in anahtarları `403` alır.
 
@@ -90,6 +95,21 @@ yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flag
 - Günlük gönderim limiti aşılırsa `429 daily_limit_reached`; batch'te limit tüm liste için baştan
   kontrol edilir ve liste ya tamamen kabul edilir ya hiç.
 - `last_event`: `queued`, `scheduled`, `delivered`, `deferred`, `bounced`, `suppressed`, `canceled`.
+
+## Webhook'lar
+
+Olaylar: `email.sent`, `email.scheduled`, `email.delivered`, `email.delivery_delayed`,
+`email.bounced`, `email.suppressed`, `email.canceled`, `email.received` (gelen mail bir hesaba
+kaydedildiğinde). Gövde `{ "type", "created_at", "data": { ... } }` biçimindedir.
+
+İmza [Standard Webhooks](https://www.standardwebhooks.com) şemasıdır (Resend'in kullandığı Svix ile
+aynı): `webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256>` başlıkları ve
+aynı değerlerle `svix-*` başlıkları gönderilir, bu yüzden mevcut Resend/Svix doğrulama kodu değişmeden
+çalışır. İmzalanan metin `<id>.<timestamp>.<gövde>`, anahtar `whsec_` sonrası base64 çözülmüş
+secret'tır.
+
+2xx dışındaki yanıtlar ve 10 saniyelik zaman aşımı yeniden denenir (5 sn, 30 sn, 2 dk, 10 dk, 30 dk,
+1 sa, 2 sa, 4 sa, 8 sa); sonra gönderim `failed` olur. Yönlendirmeler izlenmez.
 
 ## Gelen mail (SMTP)
 
