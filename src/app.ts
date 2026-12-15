@@ -11,10 +11,12 @@ import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
+import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { EmailService } from './services/emails.js'
 import { MessageStore } from './services/messages.js'
+import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
 import type { AppEnv } from './types.js'
 
@@ -60,6 +62,7 @@ export function createApp({ db, config, logger, blobs }: AppDeps) {
   app.route('/v1/accounts', v1AccountRoutes(accounts))
   app.route('/v1/accounts', v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES))
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
+  app.route('/v1/webhooks', v1WebhookRoutes(new WebhookService(db)))
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Route not found' } }, 404))
   app.onError((err, c) => {
