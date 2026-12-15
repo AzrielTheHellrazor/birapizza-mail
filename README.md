@@ -138,8 +138,14 @@ transaction kilidiyle sıraya girer, böylece geç commit olan bir değişiklik 
 toplam sayıları değişen klasörler `updatedProperties` ile bildirilir. `/queryChanges` desteklenmez
 (`cannotCalculateChanges`); istemci sorguyu yeniden çalıştırır.
 
-Henüz yok: yazma (`/set`, `Email/import`, yükleme), gönderme
-(`EmailSubmission`), anlık bildirim (EventSource) ve gövde içinde tam metin arama (`body` filtresi şimdilik
+**Yazma:** `Mailbox/set` (oluştur, yeniden adlandır, taşı, sil; `mailboxHasChild`, `mailboxHasEmail`,
+`onDestroyRemoveEmails`; Inbox silinemez ve rolünü kaybetmez), `Email/set` (keyword ve klasör yamaları,
+silme, taslak oluşturma: adresler, konu, başlıklar, `textBody`/`htmlBody` + `bodyValues`, yüklenmiş blob'dan
+ekler), `Email/import` ve blob yükleme (`POST /jmap/upload/{accountId}`). Bir hesap yalnızca kendi
+mesajlarının ve kendi yüklediği blob'ları kullanabilir. Aynı istekte `#creationId` referansları çalışır.
+
+Henüz yok: gönderme
+(`EmailSubmission`, `Identity`), anlık bildirim (EventSource) ve gövde içinde tam metin arama (`body` filtresi şimdilik
 yalnızca önizlemede arar).
 
 ## Gelen mail (SMTP)
