@@ -394,6 +394,23 @@ ekler. Token imzalıdır, tablo tutulmaz.
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.
 
+## IMAP (mail istemcileri)
+
+Thunderbird, Apple Mail, iOS Mail gibi istemciler hesabın adresi ve şifresiyle bağlanır: `IMAP_PORT`
+(143, STARTTLS) ve `IMAPS_PORT` (993, doğrudan TLS). İkisi de varsayılan olarak kapalıdır ve
+`SMTP_TLS_*` ister; şifre TLS olmadan kabul edilmez. Gönderim için SMTP submission (587/465) kullanılır.
+
+Desteklenenler: IMAP4rev1, LITERAL+, SASL-IR, AUTH=PLAIN, IDLE (anlık bildirim, JMAP push ile aynı
+kaynak), UIDPLUS, MOVE, NAMESPACE, ID, UNSELECT, CHILDREN, SPECIAL-USE. Klasör ayırıcı `/`.
+
+- Klasörler JMAP mailbox'larıyla aynıdır; özel klasörler (Sent, Drafts, Junk, Trash, Archive)
+  SPECIAL-USE ile işaretlenir ve silinemez.
+- UID'leri veritabanı trigger'ı verir, böylece MX'ten, API'den ya da JMAP'ten gelen her mesaj numara alır.
+- Bayraklar JMAP keyword'leridir (`\Seen` = `$seen` vb.). Bir mesaj birden çok klasörde olabilir ve
+  bayrakları ortaktır. COPY, mesajı hedef klasöre de ekler; hedefte zaten varsa yeni bir kopya oluşturur.
+- EXPUNGE, mesajı yalnızca o klasörden çıkarır; hiçbir klasörde kalmayan mesaj silinir.
+- SEARCH: bayraklar, tarih, boyut, adres, konu, başlık, gövde/metin, UID, NOT/OR.
+
 ## Admin paneli ve loglar
 
 Panel: `https://api.mail.bira.pizza/admin/ui`. Giriş `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
