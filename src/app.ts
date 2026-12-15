@@ -13,12 +13,14 @@ import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
+import { v1MagicLinkRoutes } from './routes/v1/magic-links.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
+import { MagicLinkService } from './services/magic-links.js'
 import { MessageStore } from './services/messages.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
@@ -79,6 +81,7 @@ export function createApp({ db, config, logger, blobs, listen }: AppDeps) {
   app.route('/v1/accounts', v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES))
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
   app.route('/v1/invites', v1InviteRoutes(invites))
+  app.route('/v1/magic-links', v1MagicLinkRoutes(new MagicLinkService(db, emails, queue)))
   app.route('/v1/webhooks', v1WebhookRoutes(new WebhookService(db)))
 
   // JMAP service discovery (RFC 8620 section 2.2).
