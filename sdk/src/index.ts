@@ -51,6 +51,11 @@ export interface SendEmailOptions {
   tags?: Tag[]
   /** ISO 8601 date or a Date, at most 30 days ahead. */
   scheduledAt?: string | Date
+  /**
+   * Add one-click unsubscribe headers (for newsletters; needs exactly one recipient). A click
+   * puts the recipient on the app's suppression list.
+   */
+  unsubscribe?: boolean
 }
 
 export type BatchEmailOptions = Omit<SendEmailOptions, 'attachments' | 'scheduledAt'>
@@ -183,6 +188,7 @@ function emailBody(o: SendEmailOptions | BatchEmailOptions) {
     template: o.template,
     headers: o.headers,
     tags: o.tags,
+    unsubscribe: o.unsubscribe,
     attachments: full.attachments?.map((a) => ({
       filename: a.filename,
       content: toBase64(a.content),

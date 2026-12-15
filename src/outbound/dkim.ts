@@ -65,11 +65,23 @@ export async function ensureDkimKey(db: Db, app: App, domain = app.mailDomain): 
   return (await activeDkimKey(db, app, domain)) ?? createDkimKey(db, app, domain)
 }
 
+/**
+ * mailauth's default header list plus List-Unsubscribe-Post, which RFC 8058 requires to be
+ * covered by the signature for one-click unsubscribe.
+ */
+const SIGNED_HEADERS =
+  'From:Sender:Reply-To:Subject:Date:Message-ID:To:Cc:MIME-Version:Content-Type:' +
+  'Content-Transfer-Encoding:Content-ID:Content-Description:Resent-Date:Resent-From:' +
+  'Resent-Sender:Resent-To:Resent-Cc:Resent-Message-ID:In-Reply-To:References:List-Id:' +
+  'List-Help:List-Unsubscribe:List-Unsubscribe-Post:List-Subscribe:List-Post:List-Owner:' +
+  'List-Archive:BIMI-Selector'
+
 /** Returns the message with a DKIM-Signature header (rsa-sha256, relaxed/relaxed) prepended. */
 export async function signMessage(raw: Buffer, key: DkimKey): Promise<Buffer> {
   const result = await dkimSign(raw, {
     canonicalization: 'relaxed/relaxed',
     algorithm: 'rsa-sha256',
+    headerList: SIGNED_HEADERS,
     signatureData: [
       { signingDomain: key.domain, selector: key.selector, privateKey: key.privateKey },
     ],

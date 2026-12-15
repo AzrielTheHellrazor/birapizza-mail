@@ -51,6 +51,28 @@ export class AppService {
     return app
   }
 
+  /** Stops outbound sending: queued mail waits, new mail is refused with 403. */
+  async pauseSending(id: string, reason: string): Promise<App> {
+    const [app] = await this.db
+      .update(apps)
+      .set({ sendingPausedAt: new Date(), sendingPausedReason: reason })
+      .where(eq(apps.id, id))
+      .returning()
+    if (!app) throw notFound('App')
+    return app
+  }
+
+  /** Lets queued mail go out again; rate checks start afresh from now. */
+  async resumeSending(id: string): Promise<App> {
+    const [app] = await this.db
+      .update(apps)
+      .set({ sendingPausedAt: null, sendingPausedReason: null, sendingResumedAt: new Date() })
+      .where(eq(apps.id, id))
+      .returning()
+    if (!app) throw notFound('App')
+    return app
+  }
+
   /** Creates a key and returns the plain key once; only its hash is stored. */
   async createKey(appId: string, name: string): Promise<{ key: string; record: ApiKey }> {
     await this.get(appId)
@@ -110,6 +132,9 @@ export function serializeApp(app: App) {
     mail_domain: app.mailDomain,
     status: app.status,
     daily_send_limit: app.dailySendLimit,
+    sending_paused: app.sendingPausedAt !== null,
+    sending_paused_at: app.sendingPausedAt?.toISOString() ?? null,
+    sending_paused_reason: app.sendingPausedReason,
     created_at: app.createdAt.toISOString(),
     updated_at: app.updatedAt.toISOString(),
   }

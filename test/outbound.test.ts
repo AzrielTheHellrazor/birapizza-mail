@@ -255,6 +255,24 @@ describe('sending rules', () => {
       queue.enqueue({ app: app as App, mailFrom: s.from, recipients: ['a@example.com'], raw }),
     ).rejects.toMatchObject({ status: 429, code: 'daily_limit_reached' })
   })
+
+  it('counts recipients, not messages, against the daily limit', async () => {
+    const s = await setup()
+    await t.admin('PATCH', `/admin/apps/${s.app.id}`, { daily_send_limit: 3 })
+    const [app] = await t.db.select().from(apps).where(eq(apps.id, s.app.id))
+    const queue = new OutboundQueue(t.db, t.blobs)
+    const raw = Buffer.from('From: x\r\n\r\nhi')
+    const send = (recipients: string[]) =>
+      queue.enqueue({ app: app as App, mailFrom: s.from, recipients, raw })
+    await expect(
+      send(['a@example.com', 'b@example.com', 'c@example.com', 'd@example.com']),
+    ).rejects.toMatchObject({
+      status: 429,
+    })
+    await send(['a@example.com', 'b@example.com'])
+    await expect(send(['c@example.com', 'd@example.com'])).rejects.toMatchObject({ status: 429 })
+    await send(['c@example.com'])
+  })
 })
 
 describe('GET /admin/apps/:id/dns', () => {
