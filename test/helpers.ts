@@ -19,7 +19,7 @@ const url =
 
 /** Real PostgreSQL test harness: migrates once per file, truncates between tests. */
 export async function setupTestApp() {
-  const { db, close } = createDb(url, { max: 2 })
+  const { db, listen, close } = createDb(url, { max: 3 })
   await runMigrations(db)
   const blobs = new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-')))
   const app = createApp({
@@ -31,6 +31,7 @@ export async function setupTestApp() {
       SMTP_HOSTNAME: 'mx.example.test',
     },
     blobs,
+    listen,
     logger: silentLogger,
   })
 
