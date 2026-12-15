@@ -1,0 +1,22 @@
+import { z } from 'zod'
+
+/** Addresses every mail domain must keep for operators (RFC 2142) and bounces. */
+const RESERVED = new Set(['postmaster', 'abuse', 'hostmaster', 'mailer-daemon'])
+
+/**
+ * Mailbox local part. Deliberately stricter than RFC 5321: lowercase letters, digits and `.`, `_`, `-`;
+ * 1-64 chars; starts and ends with a letter or digit; no `..`. `+` is left out because Stalwart uses
+ * it for sub-addressing (`ali+news@...` is delivered to `ali@...`).
+ */
+export const localPartSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/,
+    'local_part must be 1-64 chars of a-z, 0-9, ".", "_", "-" and start and end with a letter or digit',
+  )
+  .refine((s) => !s.includes('..'), 'local_part must not contain ".."')
+  .refine((s) => !RESERVED.has(s), 'local_part is reserved')
+
+export const passwordSchema = z.string().min(12, 'password must be at least 12 characters').max(128)

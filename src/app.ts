@@ -6,7 +6,9 @@ import { ApiError } from './lib/errors.js'
 import type { Logger } from './lib/logger.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
+import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AppRoutes } from './routes/v1/app.js'
+import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import type { AppEnv } from './types.js'
 
@@ -18,6 +20,7 @@ export interface AppDeps {
 
 export function createApp({ db, config, logger }: AppDeps) {
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN)
+  const accounts = new AccountService(db)
   const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
@@ -42,10 +45,19 @@ export function createApp({ db, config, logger }: AppDeps) {
 
   app.use('/v1/*', appAuth(apps))
   app.route('/v1/app', v1AppRoutes())
+  app.route('/v1/accounts', v1AccountRoutes(accounts))
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Route not found' } }, 404))
   app.onError((err, c) => {
     if (err instanceof ApiError) {
+      if (err.status >= 500) {
+        const cause = err.cause as { message?: string; detail?: unknown } | undefined
+        logger.error(err.message, {
+          path: c.req.path,
+          cause: cause?.message,
+          detail: cause?.detail,
+        })
+      }
       const body: Record<string, unknown> = { code: err.code, message: err.message }
       if (err.details !== undefined) body.details = err.details
       return c.json({ error: body }, err.status)
