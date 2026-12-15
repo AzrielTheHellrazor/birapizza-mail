@@ -24,7 +24,12 @@ export async function setupTestApp() {
   const blobs = new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-')))
   const app = createApp({
     db,
-    config: { ADMIN_TOKEN, MAIL_BASE_DOMAIN: 'mail.example.test', MAX_MESSAGE_BYTES: 64 * 1024 },
+    config: {
+      ADMIN_TOKEN,
+      MAIL_BASE_DOMAIN: 'mail.example.test',
+      MAX_MESSAGE_BYTES: 64 * 1024,
+      SMTP_HOSTNAME: 'mx.example.test',
+    },
     blobs,
     logger: silentLogger,
   })
@@ -69,7 +74,7 @@ export async function setupTestApp() {
     admin,
     reset: () =>
       db.execute(
-        sql`truncate table message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
+        sql`truncate table email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
       ),
     close,
   }
