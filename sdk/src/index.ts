@@ -88,6 +88,7 @@ export type WebhookEventType =
   | 'email.bounced'
   | 'email.suppressed'
   | 'email.canceled'
+  | 'email.complained'
   | 'email.received'
 
 export interface Webhook {
