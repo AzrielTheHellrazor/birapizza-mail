@@ -33,7 +33,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/admin/apps/:id/keys` | admin | Anahtarları listele (gizli kısım olmadan) |
 | DELETE | `/admin/apps/:id/keys/:keyId` | admin | Anahtarı iptal et |
 | GET | `/v1/app` | app anahtarı | Anahtarın ait olduğu app |
-| POST | `/v1/accounts` | app anahtarı | Mail hesabı aç `{ local_part, display_name?, password? }`. Şifre verilmezse üretilir ve bir kez döner |
+| POST | `/v1/accounts` | app anahtarı | Mail hesabı aç `{ local_part, domain?, display_name?, password? }`. Şifre verilmezse üretilir ve bir kez döner |
 | GET | `/v1/accounts?limit=&cursor=` | app anahtarı | Hesapları listele (adrese göre sıralı, `next_cursor` ile sayfalı) |
 | GET | `/v1/accounts/:id` | app anahtarı | Hesap detayı |
 | PATCH | `/v1/accounts/:id` | app anahtarı | `{ display_name?, password? }` |
@@ -60,6 +60,10 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
 | GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
 | POST | `/v1/signup` | yok (davet kodu) | Kodla hesap aç `{ code, local_part?, password, display_name? }` |
+| POST | `/v1/domains` | app anahtarı | Kendi alan adını ekle `{ domain }` → yayınlanacak DNS kayıtları |
+| GET | `/v1/domains`, `/v1/domains/:id` | app anahtarı | Alan adları, durum ve DNS kayıtları |
+| POST | `/v1/domains/:id/verify` | app anahtarı | DNS'i kontrol et; TXT doğruysa alan adı açılır |
+| DELETE | `/v1/domains/:id` | app anahtarı | Alan adını kaldır (üzerinde hesap yoksa) |
 | POST | `/v1/magic-links` | app anahtarı | Kullanıcıya giriş linki yolla `{ email, redirect_url, from?, language?, expires_in_minutes?, metadata?, subject?, text?, html? }` |
 | POST | `/v1/magic-links/verify` | app anahtarı | Linkteki token'ı tek seferlik doğrula `{ token }` → `{ email, metadata }` |
 
@@ -72,6 +76,21 @@ Hesap adresi `<local_part>@<slug>.mail.bira.pizza` olur. `local_part` küçük h
 Her hesap Inbox, Drafts, Sent, Junk, Trash, Archive klasörleriyle açılır. Mail modeli JMAP'e (RFC 8621)
 yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flagged`, ...) ile işaretlenir ve
 `thread_id` ile konuşmalara gruplanır. Ham mail `BLOB_DIR` altında SHA-256 adıyla bir kez saklanır.
+
+### Özel alan adları
+
+Her app'in birincil alan adı `<slug>.mail.bira.pizza`'dır. App kendi alan adını da ekleyebilir:
+
+1. `POST /v1/domains { "domain": "ornek.com" }` yayınlanacak kayıtları döner: doğrulama TXT'si
+   (`_biramail.ornek.com` = `biramail-verify=<token>`), MX, SPF, alan adına özel DKIM anahtarı ve DMARC.
+2. Kayıtlar girildikten sonra `POST /v1/domains/:id/verify`. Doğrulama TXT'si bulunursa alan adı
+   `verified` olur; MX, SPF, DKIM ve DMARC durumu da `checks` içinde döner (bilgi amaçlı).
+3. Doğrulanmış alan adında hesap açılır (`POST /v1/accounts { local_part, domain }`), o adrese gelen
+   mail kabul edilir ve o adresten gönderilen mail alan adının kendi DKIM anahtarıyla imzalanır.
+
+Aynı yerel kısım app'in her alan adında ayrı hesap olabilir (`ali@ornek.com` ve
+`ali@shop.mail.bira.pizza`). Bir alan adını birden çok app ekleyebilir ama yalnızca biri doğrulayabilir;
+`mail.bira.pizza` altındaki adlar eklenemez. App başına en fazla 20 alan adı.
 
 ### Davet kodları
 
