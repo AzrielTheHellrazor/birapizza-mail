@@ -18,6 +18,7 @@ import { v1EmailRoutes } from './routes/v1/emails.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
 import { v1MagicLinkRoutes } from './routes/v1/magic-links.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
+import { v1TemplateRoutes } from './routes/v1/templates.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
@@ -50,7 +51,6 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   const store = new MessageStore(db, blobs)
   const accounts = new AccountService(db, store)
   const queue = new OutboundQueue(db, blobs, outboundScan)
-  const invites = new InviteService(db, accounts)
   const unsubscribeTokens = new UnsubscribeTokens(
     createHmac('sha256', config.ADMIN_TOKEN).update('unsubscribe').digest('hex'),
   )
@@ -58,6 +58,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
     tokens: unsubscribeTokens,
     baseUrl: config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`,
   })
+  const invites = new InviteService(db, accounts, { emails, queue })
   const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
@@ -99,6 +100,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/v1/accounts', v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES))
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
   app.route('/v1/invites', v1InviteRoutes(invites))
+  app.route('/v1/templates', v1TemplateRoutes())
   app.route(
     '/v1/domains',
     v1DomainRoutes(

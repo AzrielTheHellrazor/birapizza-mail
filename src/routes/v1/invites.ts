@@ -14,6 +14,16 @@ const CreateBody = z.object({
   local_part: localPartSchema.nullable().optional(),
   max_uses: z.number().int().min(1).max(10_000).default(1),
   expires_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  /** Mail the code with the `invite` template. */
+  send: z
+    .object({
+      email: z.email().max(320),
+      signup_url: z.url().max(2000).optional(),
+      inviter: z.string().trim().min(1).max(200).optional(),
+      language: z.enum(['tr', 'en']).optional(),
+      from: z.string().min(3).max(320).optional(),
+    })
+    .optional(),
 })
 const IdParam = z.uuid()
 
@@ -27,13 +37,20 @@ export function v1InviteRoutes(invites: InviteService) {
       if (expiresAt && expiresAt.getTime() <= Date.now()) {
         throw new ApiError(422, 'invalid_expiry', 'expires_at must be in the future')
       }
-      const { invite, code } = await invites.create(c.get('app'), {
+      const { invite, code, emailId } = await invites.create(c.get('app'), {
         note: body.note,
         localPart: body.local_part,
         maxUses: body.max_uses,
         expiresAt,
+        send: body.send && {
+          email: body.send.email,
+          signupUrl: body.send.signup_url,
+          inviter: body.send.inviter,
+          language: body.send.language,
+          from: body.send.from,
+        },
       })
-      return c.json({ invite: serializeInvite(invite), code }, 201)
+      return c.json({ invite: serializeInvite(invite), code, email_id: emailId ?? null }, 201)
     })
     .get('/', async (c) =>
       c.json({ invites: (await invites.list(c.get('app'))).map(serializeInvite) }),

@@ -25,15 +25,27 @@ export interface Attachment {
   contentType?: string
 }
 
+export type TemplateName =
+  'verify_email' | 'verification_code' | 'password_reset' | 'magic_link' | 'invite' | 'notice'
+
+/** A built-in template instead of `html`/`text`; see `templates.list()` for the variables. */
+export interface TemplateRef {
+  name: TemplateName
+  variables?: Record<string, unknown>
+  language?: 'tr' | 'en'
+}
+
 export interface SendEmailOptions {
   from: string
   to: string | string[]
-  subject: string
+  /** Required unless `template` is given (the template supplies one). */
+  subject?: string
   cc?: string | string[]
   bcc?: string | string[]
   replyTo?: string | string[]
   html?: string
   text?: string
+  template?: TemplateRef
   headers?: Record<string, string>
   attachments?: Attachment[]
   tags?: Tag[]
@@ -173,6 +185,7 @@ function emailBody(o: SendEmailOptions | BatchEmailOptions) {
     reply_to: o.replyTo,
     html: o.html,
     text: o.text,
+    template: o.template,
     headers: o.headers,
     tags: o.tags,
     unsubscribe: o.unsubscribe,
@@ -317,14 +330,38 @@ export class BiraMail {
   readonly invites = {
     /** The code is returned only here; store or send it right away. */
     create: (
-      i: { note?: string; localPart?: string; maxUses?: number; expiresAt?: Date | string } = {},
+      i: {
+        note?: string
+        localPart?: string
+        maxUses?: number
+        expiresAt?: Date | string
+        /** Mail the code with the `invite` template. */
+        send?: {
+          email: string
+          signupUrl?: string
+          inviter?: string
+          language?: 'tr' | 'en'
+          from?: string
+        }
+      } = {},
     ) =>
-      this.request<{ invite: Invite; code: string }>('POST', '/v1/invites', {
-        note: i.note,
-        local_part: i.localPart,
-        max_uses: i.maxUses,
-        expires_at: i.expiresAt instanceof Date ? i.expiresAt.toISOString() : i.expiresAt,
-      }),
+      this.request<{ invite: Invite; code: string; email_id: string | null }>(
+        'POST',
+        '/v1/invites',
+        {
+          note: i.note,
+          local_part: i.localPart,
+          max_uses: i.maxUses,
+          expires_at: i.expiresAt instanceof Date ? i.expiresAt.toISOString() : i.expiresAt,
+          send: i.send && {
+            email: i.send.email,
+            signup_url: i.send.signupUrl,
+            inviter: i.send.inviter,
+            language: i.send.language,
+            from: i.send.from,
+          },
+        },
+      ),
     list: () => this.request<{ invites: Invite[] }>('GET', '/v1/invites'),
     get: (id: string) =>
       this.request<{ invite: Invite }>('GET', `/v1/invites/${encodeURIComponent(id)}`),
@@ -388,6 +425,24 @@ export class BiraMail {
         checks: { verification: boolean; mx: boolean; spf: boolean; dkim: boolean; dmarc: boolean }
       }>('POST', `/v1/domains/${encodeURIComponent(id)}/verify`),
     remove: (id: string) => this.request<null>('DELETE', `/v1/domains/${encodeURIComponent(id)}`),
+  }
+
+  readonly templates = {
+    list: () =>
+      this.request<{
+        templates: {
+          name: TemplateName
+          description: string
+          languages: ('tr' | 'en')[]
+          variables: { name: string; required: boolean }[]
+        }[]
+      }>('GET', '/v1/templates'),
+    preview: (name: TemplateName, variables: Record<string, unknown>, language?: 'tr' | 'en') =>
+      this.request<{ subject: string; html: string; text: string }>(
+        'POST',
+        `/v1/templates/${encodeURIComponent(name)}/preview`,
+        { variables, language },
+      ),
   }
 
   readonly webhooks = {
