@@ -31,8 +31,20 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/admin/apps/:id/keys` | admin | Anahtarları listele (gizli kısım olmadan) |
 | DELETE | `/admin/apps/:id/keys/:keyId` | admin | Anahtarı iptal et |
 | GET | `/v1/app` | app anahtarı | Anahtarın ait olduğu app |
+| POST | `/v1/accounts` | app anahtarı | Mail hesabı aç `{ local_part, display_name?, password? }`. Şifre verilmezse üretilir ve bir kez döner |
+| GET | `/v1/accounts?limit=&cursor=` | app anahtarı | Hesapları listele (adrese göre sıralı, `next_cursor` ile sayfalı) |
+| GET | `/v1/accounts/:id` | app anahtarı | Hesap detayı |
+| PATCH | `/v1/accounts/:id` | app anahtarı | `{ display_name?, password? }` |
+| DELETE | `/v1/accounts/:id` | app anahtarı | Hesabı sil |
 
 Askıya alınmış (`suspended`) bir app'in anahtarları `403` alır.
+
+Hesap adresi `<local_part>@<slug>.mail.bira.pizza` olur. `local_part` küçük harfe çevrilir; a-z, 0-9,
+`.`, `_`, `-` içerebilir (`+` alt adresleme için ayrılmış). `postmaster`, `abuse`, `hostmaster`,
+`mailer-daemon` ayrılmıştır. Şifreler scrypt ile hashlenir, en az 12 karakterdir.
+
+Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
+bu servisin veritabanında tutulur.
 
 ## Geliştirme
 
