@@ -8,6 +8,14 @@ const ConfigSchema = z.object({
     .string()
     .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/, 'MAIL_BASE_DOMAIN must be a lowercase domain')
     .default('mail.bira.pizza'),
+  /** Directory for raw messages and other blobs. */
+  BLOB_DIR: z.string().min(1).default('./data/blobs'),
+  /** Largest message accepted, in bytes (default 25 MiB). */
+  MAX_MESSAGE_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .default(25 * 1024 * 1024),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 })
 

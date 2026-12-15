@@ -1,8 +1,12 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.js'
 import { createDb } from '../src/db/client.js'
 import { runMigrations } from '../src/db/migrate.js'
 import { silentLogger } from '../src/lib/logger.js'
+import { FsBlobStore } from '../src/store/blobs.js'
 
 /** Response whose JSON body is untyped, so tests can assert on it freely. */
 // biome-ignore lint/suspicious/noExplicitAny: test-only convenience
@@ -19,23 +23,27 @@ export async function setupTestApp() {
   await runMigrations(db)
   const app = createApp({
     db,
-    config: { ADMIN_TOKEN, MAIL_BASE_DOMAIN: 'mail.example.test' },
+    config: { ADMIN_TOKEN, MAIL_BASE_DOMAIN: 'mail.example.test', MAX_MESSAGE_BYTES: 64 * 1024 },
+    blobs: new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-'))),
     logger: silentLogger,
   })
 
   const request = async (
     method: string,
     path: string,
-    opts: { token?: string; body?: unknown } = {},
+    opts: { token?: string; body?: unknown; raw?: string | Buffer; contentType?: string } = {},
   ): Promise<TestResponse> => {
     const headers: Record<string, string> = {}
     if (opts.token) headers.authorization = `Bearer ${opts.token}`
-    if (opts.body !== undefined) headers['content-type'] = 'application/json'
-    return app.request(path, {
-      method,
-      headers,
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    })
+    let body: string | Uint8Array | undefined
+    if (opts.raw !== undefined) {
+      headers['content-type'] = opts.contentType ?? 'message/rfc822'
+      body = typeof opts.raw === 'string' ? opts.raw : new Uint8Array(opts.raw)
+    } else if (opts.body !== undefined) {
+      headers['content-type'] = 'application/json'
+      body = JSON.stringify(opts.body)
+    }
+    return app.request(path, { method, headers, body })
   }
   const admin = (method: string, path: string, body?: unknown) =>
     request(method, path, { token: ADMIN_TOKEN, body })
@@ -57,7 +65,10 @@ export async function setupTestApp() {
     db,
     request,
     admin,
-    reset: () => db.execute(sql`truncate table mail_accounts, api_keys, apps cascade`),
+    reset: () =>
+      db.execute(
+        sql`truncate table message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
+      ),
     close,
   }
 }

@@ -15,6 +15,13 @@
       "when": 1797340661643,
       "tag": "0001_mail_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797340919381,
+      "tag": "0002_message_store",
+      "breakpoints": true
     }
   ]
 }
