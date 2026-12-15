@@ -69,6 +69,10 @@ export const mailAccounts = pgTable(
     displayName: text('display_name'),
     /** scrypt hash (see `lib/password.ts`). Used for IMAP/JMAP/SMTP login later. */
     passwordHash: text('password_hash').notNull(),
+    /** External addresses that get a copy of every accepted, non-junk message (forwarding). */
+    forwardTo: text('forward_to').array().notNull().default(sql`'{}'::text[]`),
+    /** With forwarding on: also keep the message in this account (false: forward only). */
+    forwardKeepCopy: boolean('forward_keep_copy').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()

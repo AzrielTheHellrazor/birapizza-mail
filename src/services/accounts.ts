@@ -2,7 +2,7 @@ import { and, asc, eq, gt } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
 import { randomBase62 } from '../lib/crypto.js'
-import { conflict, notFound } from '../lib/errors.js'
+import { ApiError, conflict, notFound } from '../lib/errors.js'
 import { hashPassword } from '../lib/password.js'
 import type { MessageStore } from './messages.js'
 
@@ -83,11 +83,27 @@ export class AccountService {
   async update(
     app: App,
     id: string,
-    patch: { displayName?: string | null; password?: string },
+    patch: {
+      displayName?: string | null
+      password?: string
+      /** null turns forwarding off. */
+      forwarding?: { to: string[]; keepCopy: boolean } | null
+    },
   ): Promise<MailAccount> {
     const set: Partial<typeof mailAccounts.$inferInsert> = { updatedAt: new Date() }
     if (patch.displayName !== undefined) set.displayName = patch.displayName
     if (patch.password !== undefined) set.passwordHash = await hashPassword(patch.password)
+    if (patch.forwarding !== undefined) {
+      const to = [...new Set((patch.forwarding?.to ?? []).map((a) => a.trim().toLowerCase()))]
+      if (to.length > 0) {
+        const own = await this.get(app, id)
+        if (to.includes(own.address)) {
+          throw new ApiError(422, 'invalid_forwarding', 'An account cannot forward to itself')
+        }
+      }
+      set.forwardTo = to
+      set.forwardKeepCopy = patch.forwarding?.keepCopy ?? true
+    }
     const [row] = await this.db
       .update(mailAccounts)
       .set(set)
@@ -140,6 +156,7 @@ export function serializeAccount(a: MailAccount) {
     address: a.address,
     local_part: a.localPart,
     display_name: a.displayName,
+    forwarding: { to: a.forwardTo, keep_copy: a.forwardKeepCopy },
     created_at: a.createdAt.toISOString(),
     updated_at: a.updatedAt.toISOString(),
   }

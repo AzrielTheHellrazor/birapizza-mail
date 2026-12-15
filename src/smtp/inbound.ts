@@ -4,6 +4,8 @@ import {
   type SMTPServerDataStream,
   type SMTPServerSession,
 } from 'smtp-server'
+import type { Forwarder } from '../forwarding/forwarder.js'
+import { Srs } from '../forwarding/srs.js'
 import type { Logger } from '../lib/logger.js'
 import type { AccountService } from '../services/accounts.js'
 import type { MessageStore } from '../services/messages.js'
@@ -40,6 +42,8 @@ export interface InboundSmtpOptions {
   ipLimits?: IpLimitOptions
   /** Spam scanner (Rspamd). If it is down, mail is accepted unscanned. */
   spam?: SpamChecker
+  /** Account forwarding. Without it forwarding settings are ignored. */
+  forwarding?: { forwarder: Forwarder; srs: Srs }
 }
 
 /** Scanner headers a sender could set to look clean; ours replace them. */
@@ -130,6 +134,13 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
     }
   }
 
+  /** A bounce for mail we forwarded, addressed to a valid SRS address of ours. */
+  function isSrsBounce(address: string): boolean {
+    if (!opts.forwarding) return false
+    const local = address.slice(0, address.lastIndexOf('@'))
+    return Srs.isSrs(local) && opts.forwarding.srs.reverse(local) !== null
+  }
+
   return new SMTPServer({
     name: opts.hostname,
     banner: 'biramail ESMTP',
@@ -169,6 +180,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (found === 'unknown-domain') {
             return callback(smtpError(550, '5.7.1 Relaying denied'))
           }
+          if (!found && isSrsBounce(address.address)) return callback()
           if (!found) return callback(smtpError(550, '5.1.1 No such user'))
           if (found.app.status !== 'active') {
             return callback(smtpError(550, '5.2.1 Mailbox disabled'))
@@ -221,6 +233,16 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           const extraHeaders = (auth?.headers ?? '') + (scan ? spamHeaders(scan, junk) : '')
           for (const rcpt of session.envelope.rcptTo) {
             const found = await opts.accounts.findForDelivery(rcpt.address)
+            if (!found && isSrsBounce(rcpt.address)) {
+              // The forwarding target rejected after accepting. The outbound queue already
+              // reports synchronous failures; late bounces are only logged, never relayed on.
+              opts.logger.info('smtp srs bounce dropped', {
+                session: session.id,
+                remote_ip: session.remoteAddress,
+                size: raw.length,
+              })
+              continue
+            }
             if (!found || found === 'unknown-domain') continue // removed since RCPT
             const withTrace = Buffer.concat([
               Buffer.from(
@@ -228,6 +250,25 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               ),
               raw,
             ])
+            const fwd = opts.forwarding
+              ? await opts.forwarding.forwarder.forward({
+                  app: found.app,
+                  account: found.account,
+                  sender: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
+                  // Without our Return-Path: the next hop adds its own (RFC 5321 4.4).
+                  raw: withTrace.subarray(withTrace.indexOf('\r\n') + 2),
+                  previous: raw,
+                  junk,
+                })
+              : null
+            if (fwd?.forwarded && !found.account.forwardKeepCopy) {
+              opts.logger.info('smtp forwarded only', {
+                session: session.id,
+                account_id: found.account.id,
+                outbound_id: fwd.outboundId,
+              })
+              continue
+            }
             const mailboxIds = junk
               ? [(await opts.store.resolveMailbox(found.account.id, 'junk')).id]
               : undefined

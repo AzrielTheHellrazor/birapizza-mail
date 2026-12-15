@@ -76,6 +76,8 @@ export interface Account {
   address: string
   local_part: string
   display_name: string | null
+  /** Copies of incoming mail go to `to`; with keep_copy false they are not kept here. */
+  forwarding: { to: string[]; keep_copy: boolean }
   created_at: string
   updated_at: string
 }
@@ -246,10 +248,22 @@ export class BiraMail {
     },
     get: (id: string) =>
       this.request<{ account: Account }>('GET', `/v1/accounts/${encodeURIComponent(id)}`),
-    update: (id: string, patch: { displayName?: string | null; password?: string }) =>
+    update: (
+      id: string,
+      patch: {
+        displayName?: string | null
+        password?: string
+        /** null turns forwarding off. */
+        forwarding?: { to: string[]; keepCopy?: boolean } | null
+      },
+    ) =>
       this.request<{ account: Account }>('PATCH', `/v1/accounts/${encodeURIComponent(id)}`, {
         display_name: patch.displayName,
         password: patch.password,
+        forwarding:
+          patch.forwarding === undefined
+            ? undefined
+            : patch.forwarding && { to: patch.forwarding.to, keep_copy: patch.forwarding.keepCopy },
       }),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
   }

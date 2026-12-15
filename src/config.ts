@@ -53,6 +53,10 @@ const ConfigSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
+  /** Key for SRS bounce addresses of forwarded mail. Unset: derived from ADMIN_TOKEN. */
+  SRS_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
+  /** Most forwarding addresses per account. */
+  FORWARD_MAX_TARGETS: z.coerce.number().int().min(0).max(50).default(5),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 })
 
