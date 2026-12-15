@@ -1,0 +1,78 @@
+import { generateKeyPair } from 'node:crypto'
+import { promisify } from 'node:util'
+import { and, desc, eq } from 'drizzle-orm'
+import { dkimSign } from 'mailauth'
+import type { Db } from '../db/client.js'
+import { type App, type DkimKey, dkimKeys } from '../db/schema.js'
+
+const generate = promisify(generateKeyPair)
+
+/** Selector like `bm202612`: rotating keys later only needs a new month. */
+export function selectorFor(date: Date): string {
+  return `bm${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+/** The TXT value to publish at `<selector>._domainkey.<domain>`. */
+export function dkimTxt(key: Pick<DkimKey, 'publicKey'>): string {
+  return `v=DKIM1; k=rsa; p=${key.publicKey}`
+}
+
+/** Creates and stores a 2048-bit RSA key for the app's mail domain. */
+export async function createDkimKey(db: Db, app: App, now = new Date()): Promise<DkimKey> {
+  const { privateKey, publicKey } = await generate('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'der' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  })
+  const [row] = await db
+    .insert(dkimKeys)
+    .values({
+      appId: app.id,
+      domain: app.mailDomain,
+      selector: selectorFor(now),
+      privateKey,
+      publicKey: publicKey.toString('base64'),
+    })
+    .onConflictDoNothing()
+    .returning()
+  if (row) return row
+  // Lost a race with another creator: use theirs.
+  const existing = await activeDkimKey(db, app)
+  if (!existing) throw new Error('DKIM key creation failed')
+  return existing
+}
+
+export async function activeDkimKey(db: Db, app: App): Promise<DkimKey | null> {
+  const [row] = await db
+    .select()
+    .from(dkimKeys)
+    .where(
+      and(
+        eq(dkimKeys.appId, app.id),
+        eq(dkimKeys.domain, app.mailDomain),
+        eq(dkimKeys.active, true),
+      ),
+    )
+    .orderBy(desc(dkimKeys.createdAt))
+    .limit(1)
+  return row ?? null
+}
+
+export async function ensureDkimKey(db: Db, app: App): Promise<DkimKey> {
+  return (await activeDkimKey(db, app)) ?? createDkimKey(db, app)
+}
+
+/** Returns the message with a DKIM-Signature header (rsa-sha256, relaxed/relaxed) prepended. */
+export async function signMessage(raw: Buffer, key: DkimKey): Promise<Buffer> {
+  const result = await dkimSign(raw, {
+    canonicalization: 'relaxed/relaxed',
+    algorithm: 'rsa-sha256',
+    signatureData: [
+      { signingDomain: key.domain, selector: key.selector, privateKey: key.privateKey },
+    ],
+  })
+  if (result.errors.length > 0 || !result.signatures) {
+    throw new Error(`DKIM signing failed: ${JSON.stringify(result.errors)}`)
+  }
+  return Buffer.concat([Buffer.from(result.signatures), raw])
+}
