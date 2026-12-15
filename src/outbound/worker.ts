@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { and, count, eq, gte, inArray, sql } from 'drizzle-orm'
+import type { Alerter } from '../alerts/alerter.js'
 import type { Db } from '../db/client.js'
 import {
+  apps,
   emailEvents,
   type OutboundMessage,
   type OutboundRecipient,
@@ -45,6 +47,8 @@ export interface WorkerOptions {
   throttle?: Throttle
   /** Connect over IPv4 only (warm-up builds reputation on one address). */
   ipv4Only?: boolean
+  /** Operator alerts (reputation blocks). */
+  alerter?: Alerter
 }
 
 /** Enhanced status codes that mean the address itself is bad: stop sending to it. */
@@ -62,8 +66,8 @@ function isHardBounce(response: string): boolean {
 export class DeliveryWorker {
   private timer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
-  private readonly o: Required<Omit<WorkerOptions, 'deliver' | 'now' | 'throttle'>> &
-    Pick<WorkerOptions, 'deliver' | 'now' | 'throttle'>
+  private readonly o: Required<Omit<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter'>> &
+    Pick<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter'>
 
   constructor(opts: WorkerOptions) {
     this.o = {
@@ -129,6 +133,10 @@ export class DeliveryWorker {
         where status = 'queued'
           and next_attempt_at <= ${now}::timestamptz
           and (locked_until is null or locked_until < ${now}::timestamptz)
+          and not exists (
+            select 1 from ${outboundMessages} m join ${apps} a on a.id = m.app_id
+            where m.id = ${outboundRecipients}.message_id and a.sending_paused_at is not null
+          )
         order by next_attempt_at
         limit ${this.o.batchSize}
         for update skip locked
@@ -215,12 +223,22 @@ export class DeliveryWorker {
           first.domain,
         )
         if (signal === 'blocked' || results.some((r) => isBlockReply(r.response))) {
+          const response = results.find((r) => isBlockReply(r.response))?.response.slice(0, 300)
           this.o.logger.warn('outbound blocked by receiver (IP/domain reputation)', {
             app_id: message.appId,
             provider,
             recipient_domain: first.domain,
             mx: h.host,
-            response: results.find((r) => isBlockReply(r.response))?.response.slice(0, 300),
+            response,
+          })
+          const who = provider === 'other' ? first.domain : provider
+          void this.o.alerter?.send({
+            title: `IP engellendi: ${who}`,
+            message: `${h.host} itibar nedeniyle reddetti: ${response}. ${who} için gönderim ${Math.round((this.o.throttle?.o.maxPauseMs ?? 0) / 3600_000)} saat bekletiliyor.`,
+            priority: 'urgent',
+            tags: ['no_entry'],
+            key: `block:${who}`,
+            repeatMs: 6 * 3600_000,
           })
         }
         // Try the next MX only when this one could not be reached or answered 4xx for everyone.

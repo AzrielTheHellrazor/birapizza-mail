@@ -20,6 +20,7 @@ const UpdateAppBody = z
     'nothing to update',
   )
 const CreateKeyBody = z.object({ name: nameSchema })
+const PauseBody = z.object({ reason: z.string().trim().min(1).max(500).optional() })
 const IdParam = z.uuid()
 
 export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
@@ -39,6 +40,18 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
         status: body.status,
         dailySendLimit: body.daily_send_limit,
       })
+      return c.json({ app: serializeApp(app) })
+    })
+    .post('/:id/pause', async (c) => {
+      const body = await parseBody(c, PauseBody)
+      const app = await apps.pauseSending(
+        id(c.req.param('id')),
+        `admin: ${body.reason ?? 'paused by admin'}`,
+      )
+      return c.json({ app: serializeApp(app) })
+    })
+    .post('/:id/resume', async (c) => {
+      const app = await apps.resumeSending(id(c.req.param('id')))
       return c.json({ app: serializeApp(app) })
     })
     .get('/:id/dns', async (c) => {
