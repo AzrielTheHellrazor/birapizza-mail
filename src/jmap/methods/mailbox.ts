@@ -19,7 +19,7 @@ const PROPERTIES = [
   'isSubscribed',
 ] as const
 
-const RIGHTS = {
+export const RIGHTS = {
   mayReadItems: true,
   mayAddItems: true,
   mayRemoveItems: true,

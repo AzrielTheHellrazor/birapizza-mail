@@ -1,14 +1,13 @@
-import { and, eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import type { Db } from '../db/client.js'
-import { type App, type MailAccount, messages } from '../db/schema.js'
+import { type App, jmapUploads, type MailAccount } from '../db/schema.js'
 import { AccountAuthenticator } from '../jmap/auth.js'
+import { readBlob } from '../jmap/blobs.js'
 import { dispatch, parseRequest } from '../jmap/dispatch.js'
 import { RequestError } from '../jmap/errors.js'
 import { METHODS } from '../jmap/methods/index.js'
-import { decodedContent, numberParts, parseMime } from '../jmap/mime.js'
 import { sessionResource } from '../jmap/session.js'
 import { CORE, DEFAULT_LIMITS, type JmapLimits, MAIL } from '../jmap/types.js'
 import type { Logger } from '../lib/logger.js'
@@ -125,6 +124,7 @@ export function jmapRoutes(deps: JmapDeps) {
         account,
         app: c.get('app'),
         limits,
+        logger: deps.logger,
         createdIds: new Map(),
       },
       (err, method) =>
@@ -139,29 +139,36 @@ export function jmapRoutes(deps: JmapDeps) {
     return c.json({ ...result, sessionState: s.state })
   })
 
+  app.post('/upload/:accountId', async (c) => {
+    const account = c.get('account')
+    if (c.req.param('accountId') !== account.id) {
+      return c.json({ type: 'about:blank', status: 404, detail: 'Account not found' }, 404)
+    }
+    const tooLarge = () =>
+      problem(c, new RequestError('limit', 400, 'Upload too large', { limit: 'maxSizeUpload' }))
+    if (Number(c.req.header('content-length') ?? 0) > limits.maxSizeUpload) return tooLarge()
+    const data = Buffer.from(await c.req.arrayBuffer())
+    if (data.length > limits.maxSizeUpload) return tooLarge()
+    const requested = (c.req.header('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+    const type = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(requested)
+      ? requested
+      : 'application/octet-stream'
+    const blobId = await deps.blobs.put(data)
+    await deps.db
+      .insert(jmapUploads)
+      .values({ accountId: account.id, blobId, type, size: data.length })
+      .onConflictDoNothing()
+    return c.json({ accountId: account.id, blobId, type, size: data.length }, 201)
+  })
+
   app.get('/download/:accountId/:blobId/:name', async (c) => {
     const account = c.get('account')
     const { accountId, blobId, name } = c.req.param()
     const notFound = () =>
       c.json({ type: 'about:blank', status: 404, detail: 'Blob not found' }, 404)
     if (accountId !== account.id) return notFound()
-    const m = /^([0-9a-f]{64})(?:_(\d{1,4}))?$/.exec(blobId)
-    if (!m) return notFound()
-    const [, sha, partId] = m as unknown as [string, string, string | undefined]
-    const [owner] = await deps.db
-      .select({ id: messages.id })
-      .from(messages)
-      .where(and(eq(messages.accountId, account.id), eq(messages.blobId, sha)))
-      .limit(1)
-    if (!owner) return notFound()
-    const raw = await deps.blobs.get(sha)
-    if (!raw) return notFound()
-    let data: Buffer = raw
-    if (partId) {
-      const part = numberParts(parseMime(raw)).get(partId)
-      if (!part) return notFound()
-      data = decodedContent(part)
-    }
+    const data = await readBlob(deps.db, deps.blobs, account.id, blobId)
+    if (!data) return notFound()
     const requested = c.req.query('accept') || 'application/octet-stream'
     const type = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(requested)
       ? requested.toLowerCase()
