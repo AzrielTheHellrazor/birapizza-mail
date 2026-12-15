@@ -384,6 +384,31 @@ ekler. Token imzalıdır, tablo tutulmaz.
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.
 
+## Admin paneli ve loglar
+
+Panel: `https://api.mail.bira.pizza/admin/ui`. Giriş `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
+HttpOnly ve SameSite=Strict bir oturum çerezi verilir; token'ın kendisi çerezde tutulmaz. Token
+değişince tüm oturumlar düşer. Aynı IP'den 15 dakikada 10 hatalı denemeden sonra giriş kilitlenir.
+
+Sayfalar: genel bakış, uygulamalar (askıya alma, gönderimi duraklatma, günlük limit, API anahtarları,
+DNS kayıtları), hesaplar, giden kuyruk (her alıcının durumu ve karşı sunucunun son yanıtı), engel
+listesi (kaldırılabilir) ve loglar.
+
+Loglar: servisin info ve üstü tüm olayları (`request`, `smtp …`, `outbound …`, `webhook …`) stdout'a
+ek olarak `log_events` tablosuna yazılır. Yazma toplu yapılır ve isteği hiç bekletmez; veritabanı
+hatasında olaylar düşer ve bu durum stdout'a yazılır. Sağlık kontrolleri ve admin okumaları
+loglanmaz, admin yazmaları (POST/PATCH/DELETE) iz için loglanır. `LOG_RETENTION_DAYS` (varsayılan
+30) günden eski kayıtlar saatlik silinir; `LOG_STORE=false` tabloya yazmayı kapatır.
+
+| Uç | Açıklama |
+| --- | --- |
+| `GET /admin/logs` | Filtreler: `level` (en düşük), `category` (`http,smtp_in,outbound,webhook,jmap,system`), `app_id`, `account_id`, `q` (mesaj veya alanlarda metin), `since`, `until`. Sayfalama `before=<next_before>`, canlı takip `after=<son id>`. |
+| `GET /admin/logs/stats?hours=24` | Seviye ve kategoriye göre sayılar |
+| `GET /admin/overview` | Panelin özet sayıları |
+| `GET /admin/accounts` | Tüm uygulamaların hesapları (`app_id`, `q`) |
+| `GET /admin/outbound` | Giden alıcılar (`app_id`, `status`, `q`, `before`) |
+| `GET /admin/suppressions`, `DELETE /admin/suppressions/:appId/:address` | Engel listesi |
+
 ## Geliştirme
 
 ```sh

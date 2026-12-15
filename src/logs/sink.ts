@@ -10,8 +10,14 @@ export type LogCategory = (typeof LOG_CATEGORIES)[number]
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** Requests that would only flood the log: health probes and the log screen polling itself. */
-const QUIET_PATHS = /^\/(health(\/|$)|admin\/(logs|ui)(\/|$))/
+/**
+ * Requests that would only flood the log: health probes, the panel's pages and its reads.
+ * Admin writes (POST, PATCH, DELETE) stay in as an audit trail.
+ */
+const QUIET_PATHS = /^\/(health(\/|$)|admin\/ui(\/|$))/
+const isQuietRequest = (fields: Record<string, unknown>) =>
+  typeof fields.path === 'string' &&
+  (QUIET_PATHS.test(fields.path) || (fields.method === 'GET' && fields.path.startsWith('/admin/')))
 
 export function categoryOf(msg: string): LogCategory {
   const word = msg.split(' ', 1)[0]
@@ -81,9 +87,7 @@ export class LogSink {
 
   push(level: LogLevel, message: string, fields: Record<string, unknown> = {}) {
     const category = categoryOf(message)
-    if (category === 'http' && typeof fields.path === 'string' && QUIET_PATHS.test(fields.path)) {
-      return
-    }
+    if (category === 'http' && isQuietRequest(fields)) return
     if (this.buffer.length >= this.maxBuffer) {
       this.dropped++
       return

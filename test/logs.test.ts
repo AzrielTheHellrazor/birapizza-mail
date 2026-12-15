@@ -62,16 +62,20 @@ describe('log sink', () => {
     })
   })
 
-  it('logs API requests with the app id, but not health checks or the log screen', async () => {
+  it('logs API requests with the app id, admin writes, but not health checks or admin reads', async () => {
     const { app, key } = await t.appWithKey('logged')
+    await t.admin('GET', `/admin/apps/${app.id}`)
     await t.request('GET', '/v1/app', { token: key })
     await t.request('GET', '/health')
     await t.admin('GET', '/admin/logs')
+    await t.admin('POST', '/admin/apps', { slug: 'audited-app', name: 'A' })
     const { events } = await logs('?category=http')
     const paths = events.map((e: { fields: { path: string } }) => e.fields.path)
     expect(paths).toContain('/v1/app')
     expect(paths).not.toContain('/health')
     expect(paths).not.toContain('/admin/logs')
+    expect(paths).not.toContain(`/admin/apps/${app.id}`)
+    expect(paths).toContain('/admin/apps')
     const v1 = events.find((e: { fields: { path: string } }) => e.fields.path === '/v1/app')
     expect(v1.app_id).toBe(app.id)
   })

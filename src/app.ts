@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { AdminSessions } from './admin/session.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { ApiError } from './lib/errors.js'
@@ -10,6 +11,8 @@ import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
 import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { adminLogRoutes } from './routes/admin/logs.js'
+import { adminOverviewRoutes } from './routes/admin/overview.js'
+import { adminUiRoutes } from './routes/admin/ui.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
@@ -80,7 +83,11 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
     return c.json({ status: 'ok' })
   })
 
-  app.use('/admin/*', adminAuth(config.ADMIN_TOKEN))
+  // The panel's pages and login are public; everything else under /admin needs the token
+  // or a panel session.
+  const adminSessions = new AdminSessions(config.ADMIN_TOKEN)
+  app.route('/admin/ui', adminUiRoutes(config.ADMIN_TOKEN, adminSessions, logger))
+  app.use('/admin/*', adminAuth(config.ADMIN_TOKEN, adminSessions))
   app.route(
     '/admin/apps',
     adminAppRoutes(apps, db, config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN),
@@ -88,6 +95,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
 
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
+  app.route('/admin', adminOverviewRoutes(db))
 
   // Public: one-click unsubscribe links in mail (RFC 8058).
   app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))
