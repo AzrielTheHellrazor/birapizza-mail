@@ -22,7 +22,9 @@
     "@hono/node-server": "^2.1.13",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.3",
+    "mailauth": "^8.2.1",
     "mailparser": "^3.15.5",
+    "nodemailer": "^10.6.7",
     "postgres": "^4.3.0",
     "smtp-server": "^3.21.12",
     "zod": "^4.6.7"
@@ -34,7 +36,6 @@
     "@types/nodemailer": "^8.0.2",
     "@types/smtp-server": "^3.5.13",
     "drizzle-kit": "^0.31.11",
-    "nodemailer": "^10.6.7",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
