@@ -8,6 +8,7 @@ import {
   suppressions,
 } from '../db/schema.js'
 import { ApiError } from '../lib/errors.js'
+import { assertOwnAddress } from '../services/domains.js'
 import type { BlobStore } from '../store/blobs.js'
 import { parseMessage } from '../store/parse.js'
 import { recordEmailEvents } from '../webhooks/events.js'
@@ -72,9 +73,7 @@ export class OutboundQueue {
   async enqueue(input: EnqueueInput): Promise<EnqueueResult> {
     const { app } = input
     const mailFrom = input.mailFrom.toLowerCase()
-    if (domainOf(mailFrom) !== app.mailDomain) {
-      throw new ApiError(422, 'invalid_sender', `Sender must be an address of ${app.mailDomain}`)
-    }
+    await assertOwnAddress(this.db, app, mailFrom)
     const recipients = [...new Set(input.recipients.map((r) => r.trim().toLowerCase()))]
     if (recipients.length === 0) throw new ApiError(422, 'no_recipients', 'No recipients')
 
@@ -90,7 +89,8 @@ export class OutboundQueue {
       ).map((r) => r.address),
     )
 
-    const key = await ensureDkimKey(this.db, app)
+    // Signed by the sender's domain, so DKIM aligns with the From header for DMARC.
+    const key = await ensureDkimKey(this.db, app, domainOf(mailFrom))
     const signed = await signMessage(input.raw, key)
     const parsed = await parseMessage(input.raw)
     const blobId = await this.blobs.put(signed)
