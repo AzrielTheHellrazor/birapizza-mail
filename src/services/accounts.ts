@@ -1,6 +1,6 @@
 import { and, asc, eq, gt } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type App, type MailAccount, mailAccounts } from '../db/schema.js'
+import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { conflict, notFound } from '../lib/errors.js'
 import { hashPassword } from '../lib/password.js'
@@ -97,6 +97,11 @@ export class AccountService {
     return row
   }
 
+  /** See `findForDelivery`. Not tenant-scoped: used by the MX, which serves every app. */
+  findForDelivery(address: string) {
+    return findForDelivery(this.db, address)
+  }
+
   /** Deletes the account with its mailboxes and messages. */
   async delete(app: App, id: string): Promise<void> {
     const deleted = await this.db
@@ -105,6 +110,28 @@ export class AccountService {
       .returning({ id: mailAccounts.id })
     if (deleted.length === 0) throw notFound('Account')
   }
+}
+
+/**
+ * Resolves an envelope recipient to a local account. Sub-addresses (`ali+news@...`) resolve to
+ * `ali@...`. Returns `'unknown-domain'` when the domain is not ours, null when the user is unknown.
+ */
+export async function findForDelivery(
+  db: Db,
+  rawAddress: string,
+): Promise<{ account: MailAccount; app: App } | 'unknown-domain' | null> {
+  const address = rawAddress.trim().toLowerCase()
+  const at = address.lastIndexOf('@')
+  if (at < 1) return null
+  const domain = address.slice(at + 1)
+  const localPart = address.slice(0, at).split('+')[0] ?? ''
+  const [app] = await db.select().from(apps).where(eq(apps.mailDomain, domain))
+  if (!app) return 'unknown-domain'
+  const [account] = await db
+    .select()
+    .from(mailAccounts)
+    .where(and(eq(mailAccounts.appId, app.id), eq(mailAccounts.localPart, localPart)))
+  return account ? { account, app } : null
 }
 
 export function serializeAccount(a: MailAccount) {

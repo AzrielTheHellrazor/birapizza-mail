@@ -54,6 +54,17 @@ Her hesap Inbox, Drafts, Sent, Junk, Trash, Archive klasörleriyle açılır. Ma
 yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flagged`, ...) ile işaretlenir ve
 `thread_id` ile konuşmalara gruplanır. Ham mail `BLOB_DIR` altında SHA-256 adıyla bir kez saklanır.
 
+## Gelen mail (SMTP)
+
+Servis `SMTP_INBOUND_PORT` (varsayılan 2525, üretimde host'un 25'i buraya yönlendirilir) üzerinde MX olarak
+mail kabul eder. Yalnızca aktif app'lerin var olan hesaplarına gelen mail alınır, alt adresler
+(`ali+haber@...`) `ali@...` hesabına gider. Bilinmeyen kullanıcı `550 5.1.1`, başka domain
+`550 5.7.1` (relay yok), askıdaki app `550 5.2.1`, büyük mail `552` alır. Mail, `Return-Path`,
+`Delivered-To` ve `Received` başlıkları eklenerek alıcının Inbox'ına yazılır. Bu dinleyicide AUTH
+yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır.
+
+Henüz yok: SPF/DKIM/DMARC doğrulama, spam filtresi ve bağlantı hız sınırı.
+
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.
 

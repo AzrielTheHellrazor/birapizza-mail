@@ -10,4 +10,7 @@ describe('loadConfig', () => {
   it('rejects a short admin token', () => {
     expect(() => loadConfig({ ...base, ADMIN_TOKEN: 'short' })).toThrow(/ADMIN_TOKEN/)
   })
+  it('requires SMTP TLS key and cert together', () => {
+    expect(() => loadConfig({ ...base, SMTP_TLS_KEY_FILE: '/k.pem' })).toThrow(/go together/)
+  })
 })
