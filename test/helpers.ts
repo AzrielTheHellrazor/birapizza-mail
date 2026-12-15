@@ -21,10 +21,11 @@ const url =
 export async function setupTestApp() {
   const { db, close } = createDb(url, { max: 2 })
   await runMigrations(db)
+  const blobs = new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-')))
   const app = createApp({
     db,
     config: { ADMIN_TOKEN, MAIL_BASE_DOMAIN: 'mail.example.test', MAX_MESSAGE_BYTES: 64 * 1024 },
-    blobs: new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-'))),
+    blobs,
     logger: silentLogger,
   })
 
@@ -61,6 +62,7 @@ export async function setupTestApp() {
 
   return {
     app,
+    blobs,
     appWithKey,
     db,
     request,
