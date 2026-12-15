@@ -144,9 +144,16 @@ silme, taslak oluşturma: adresler, konu, başlıklar, `textBody`/`htmlBody` + `
 ekler), `Email/import` ve blob yükleme (`POST /jmap/upload/{accountId}`). Bir hesap yalnızca kendi
 mesajlarının ve kendi yüklediği blob'ları kullanabilir. Aynı istekte `#creationId` referansları çalışır.
 
-Henüz yok: gönderme
-(`EmailSubmission`, `Identity`), anlık bildirim (EventSource) ve gövde içinde tam metin arama (`body` filtresi şimdilik
-yalnızca önizlemede arar).
+**Gönderme (`urn:ietf:params:jmap:submission`):** her hesabın tek bir `Identity`'si vardır (adresi sabit, adı
+hesabın görünen adı). `EmailSubmission/set` bir Email'i giden kuyruğa koyar: From tam olarak hesabın adresi
+olmalı (`forbiddenFrom`), zarf göndericisi değiştirilemez (`forbiddenMailFrom`), en fazla 50 alıcı, Bcc
+başlığı gönderilmeden önce silinir, app'in günlük limiti `forbiddenToSend` döndürür. `onSuccessUpdateEmail`
+ve `onSuccessDestroyEmail` (taslağı Sent'e taşımak için) aynı yanıtta örtük bir `Email/set` olarak çalışır.
+`deliveryStatus` giden kuyruktaki alıcı durumlarından gelir; teslim olunca `EmailSubmission/changes` bunu
+bildirir. Gönderim geri alınamaz (`undoStatus` hep `final`), zamanlanmış gönderim yoktur.
+
+Henüz yok: anlık bildirim (EventSource) ve gövde içinde tam metin arama (`body` filtresi şimdilik yalnızca
+önizlemede arar).
 
 ## Gelen mail (SMTP)
 
