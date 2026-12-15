@@ -1,5 +1,6 @@
 import type { Db } from '../db/client.js'
 import type { App, MailAccount } from '../db/schema.js'
+import type { Logger } from '../lib/logger.js'
 import type { MessageStore } from '../services/messages.js'
 import type { BlobStore } from '../store/blobs.js'
 
@@ -36,6 +37,7 @@ export interface JmapContext {
   account: MailAccount
   app: App
   limits: JmapLimits
+  logger: Logger
   /** Ids the client assigned with `#creationId`, filled by /set methods. */
   createdIds: Map<string, string>
 }
