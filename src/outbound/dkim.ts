@@ -17,8 +17,13 @@ export function dkimTxt(key: Pick<DkimKey, 'publicKey'>): string {
   return `v=DKIM1; k=rsa; p=${key.publicKey}`
 }
 
-/** Creates and stores a 2048-bit RSA key for the app's mail domain. */
-export async function createDkimKey(db: Db, app: App, now = new Date()): Promise<DkimKey> {
+/** Creates and stores a 2048-bit RSA key for one of the app's mail domains. */
+export async function createDkimKey(
+  db: Db,
+  app: App,
+  domain = app.mailDomain,
+  now = new Date(),
+): Promise<DkimKey> {
   const { privateKey, publicKey } = await generate('rsa', {
     modulusLength: 2048,
     publicKeyEncoding: { type: 'spki', format: 'der' },
@@ -28,7 +33,7 @@ export async function createDkimKey(db: Db, app: App, now = new Date()): Promise
     .insert(dkimKeys)
     .values({
       appId: app.id,
-      domain: app.mailDomain,
+      domain,
       selector: selectorFor(now),
       privateKey,
       publicKey: publicKey.toString('base64'),
@@ -37,29 +42,27 @@ export async function createDkimKey(db: Db, app: App, now = new Date()): Promise
     .returning()
   if (row) return row
   // Lost a race with another creator: use theirs.
-  const existing = await activeDkimKey(db, app)
+  const existing = await activeDkimKey(db, app, domain)
   if (!existing) throw new Error('DKIM key creation failed')
   return existing
 }
 
-export async function activeDkimKey(db: Db, app: App): Promise<DkimKey | null> {
+export async function activeDkimKey(
+  db: Db,
+  app: App,
+  domain = app.mailDomain,
+): Promise<DkimKey | null> {
   const [row] = await db
     .select()
     .from(dkimKeys)
-    .where(
-      and(
-        eq(dkimKeys.appId, app.id),
-        eq(dkimKeys.domain, app.mailDomain),
-        eq(dkimKeys.active, true),
-      ),
-    )
+    .where(and(eq(dkimKeys.appId, app.id), eq(dkimKeys.domain, domain), eq(dkimKeys.active, true)))
     .orderBy(desc(dkimKeys.createdAt))
     .limit(1)
   return row ?? null
 }
 
-export async function ensureDkimKey(db: Db, app: App): Promise<DkimKey> {
-  return (await activeDkimKey(db, app)) ?? createDkimKey(db, app)
+export async function ensureDkimKey(db: Db, app: App, domain = app.mailDomain): Promise<DkimKey> {
+  return (await activeDkimKey(db, app, domain)) ?? createDkimKey(db, app, domain)
 }
 
 /** Returns the message with a DKIM-Signature header (rsa-sha256, relaxed/relaxed) prepended. */
