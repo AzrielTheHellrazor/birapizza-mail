@@ -44,6 +44,12 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/accounts/:id/messages/:mid/raw` | app anahtarı | Ham mail (`message/rfc822`) |
 | PATCH | `/v1/accounts/:id/messages/:mid` | app anahtarı | `{ keywords?, mailbox_ids? }` (okundu, yıldız, taşıma) |
 | DELETE | `/v1/accounts/:id/messages/:mid` | app anahtarı | Maili kalıcı sil |
+| POST | `/v1/emails` | app anahtarı | Mail gönder (Resend uyumlu, aşağıda) → `{ id }` |
+| POST | `/v1/emails/batch` | app anahtarı | En çok 100 mail, ek ve zamanlama olmadan → `{ data: [{ id }] }` |
+| GET | `/v1/emails?limit=&cursor=` | app anahtarı | Gönderilen mailler, yeniden eskiye |
+| GET | `/v1/emails/:id` | app anahtarı | Mail durumu, `last_event` ve alıcı bazında durum |
+| PATCH | `/v1/emails/:id` | app anahtarı | Zamanlanmış maili ertele/öne al `{ scheduled_at }` |
+| POST | `/v1/emails/:id/cancel` | app anahtarı | Zamanlanmış maili iptal et |
 
 Askıya alınmış (`suspended`) bir app'in anahtarları `403` alır.
 
@@ -54,6 +60,36 @@ Hesap adresi `<local_part>@<slug>.mail.bira.pizza` olur. `local_part` küçük h
 Her hesap Inbox, Drafts, Sent, Junk, Trash, Archive klasörleriyle açılır. Mail modeli JMAP'e (RFC 8621)
 yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flagged`, ...) ile işaretlenir ve
 `thread_id` ile konuşmalara gruplanır. Ham mail `BLOB_DIR` altında SHA-256 adıyla bir kez saklanır.
+
+## Gönderme API'si (Resend yerine)
+
+`POST /v1/emails` gövdesi Resend ile aynı alan adlarını kullanır:
+
+```json
+{
+  "from": "Shop <hello@shop.mail.bira.pizza>",
+  "to": ["ayse@example.com"],
+  "cc": [], "bcc": [], "reply_to": "destek@shop.mail.bira.pizza",
+  "subject": "Siparişiniz",
+  "html": "<p>Merhaba</p>", "text": "Merhaba",
+  "headers": { "X-Order": "42" },
+  "attachments": [{ "filename": "fatura.pdf", "content": "<base64>", "content_type": "application/pdf" }],
+  "tags": [{ "name": "category", "value": "order" }],
+  "scheduled_at": "2026-12-16T09:00:00+03:00"
+}
+```
+
+- `from` app domaininde olmalı. Gönderen bir hesapsa (`/v1/accounts`) mailin kopyası o hesabın Sent
+  klasörüne okunmuş olarak konur.
+- to + cc + bcc en çok 50 alıcı. `html` veya `text`ten en az biri gerekli. Bcc başlığı maile yazılmaz.
+- `scheduled_at` en çok 30 gün sonrası olabilir; geçmiş bir zaman "hemen gönder" demektir. Zamanlanmış
+  mail, teslimat başlamadan `PATCH` ile kaydırılabilir veya `/cancel` ile iptal edilebilir.
+- `Idempotency-Key` başlığı (1-256 karakter, 24 saat saklanır): aynı anahtar ve aynı gövdeyle tekrar
+  gelen istek ilk yanıtı döndürür (`Idempotent-Replayed: true`), ikinci kez göndermez. Aynı anahtar başka
+  gövdeyle `422`, ilk istek sürerken `409` alır. Başarısız istek anahtarı serbest bırakır.
+- Günlük gönderim limiti aşılırsa `429 daily_limit_reached`; batch'te limit tüm liste için baştan
+  kontrol edilir ve liste ya tamamen kabul edilir ya hiç.
+- `last_event`: `queued`, `scheduled`, `delivered`, `deferred`, `bounced`, `suppressed`, `canceled`.
 
 ## Gelen mail (SMTP)
 
