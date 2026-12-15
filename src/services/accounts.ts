@@ -1,9 +1,10 @@
 import { and, asc, eq, gt } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
+import { type App, type MailAccount, mailAccounts } from '../db/schema.js'
 import { randomBase62 } from '../lib/crypto.js'
-import { conflict, notFound } from '../lib/errors.js'
+import { ApiError, conflict, notFound } from '../lib/errors.js'
 import { hashPassword } from '../lib/password.js'
+import { appForDomain, assertOwnAddress } from './domains.js'
 import type { MessageStore } from './messages.js'
 
 const PG_UNIQUE_VIOLATION = '23505'
@@ -15,6 +16,8 @@ function isUniqueViolation(err: unknown): boolean {
 
 export interface CreateAccountInput {
   localPart: string
+  /** One of the app's verified custom domains; default the primary domain. */
+  domain?: string
   displayName?: string | null
   password?: string
 }
@@ -34,6 +37,8 @@ export class AccountService {
     app: App,
     input: CreateAccountInput,
   ): Promise<{ account: MailAccount; generatedPassword?: string }> {
+    const domain = (input.domain ?? app.mailDomain).toLowerCase()
+    if (domain !== app.mailDomain) await assertOwnAddress(this.db, app, `x@${domain}`, 'domain')
     const generatedPassword = input.password ? undefined : randomBase62(24)
     const passwordHash = await hashPassword(input.password ?? (generatedPassword as string))
     try {
@@ -43,7 +48,7 @@ export class AccountService {
           .values({
             appId: app.id,
             localPart: input.localPart,
-            address: `${input.localPart}@${app.mailDomain}`,
+            address: `${input.localPart}@${domain}`,
             displayName: input.displayName ?? null,
             passwordHash,
           })
@@ -83,11 +88,27 @@ export class AccountService {
   async update(
     app: App,
     id: string,
-    patch: { displayName?: string | null; password?: string },
+    patch: {
+      displayName?: string | null
+      password?: string
+      /** null turns forwarding off. */
+      forwarding?: { to: string[]; keepCopy: boolean } | null
+    },
   ): Promise<MailAccount> {
     const set: Partial<typeof mailAccounts.$inferInsert> = { updatedAt: new Date() }
     if (patch.displayName !== undefined) set.displayName = patch.displayName
     if (patch.password !== undefined) set.passwordHash = await hashPassword(patch.password)
+    if (patch.forwarding !== undefined) {
+      const to = [...new Set((patch.forwarding?.to ?? []).map((a) => a.trim().toLowerCase()))]
+      if (to.length > 0) {
+        const own = await this.get(app, id)
+        if (to.includes(own.address)) {
+          throw new ApiError(422, 'invalid_forwarding', 'An account cannot forward to itself')
+        }
+      }
+      set.forwardTo = to
+      set.forwardKeepCopy = patch.forwarding?.keepCopy ?? true
+    }
     const [row] = await this.db
       .update(mailAccounts)
       .set(set)
@@ -125,12 +146,12 @@ export async function findForDelivery(
   if (at < 1) return null
   const domain = address.slice(at + 1)
   const localPart = address.slice(0, at).split('+')[0] ?? ''
-  const [app] = await db.select().from(apps).where(eq(apps.mailDomain, domain))
+  const app = await appForDomain(db, domain)
   if (!app) return 'unknown-domain'
   const [account] = await db
     .select()
     .from(mailAccounts)
-    .where(and(eq(mailAccounts.appId, app.id), eq(mailAccounts.localPart, localPart)))
+    .where(and(eq(mailAccounts.appId, app.id), eq(mailAccounts.address, `${localPart}@${domain}`)))
   return account ? { account, app } : null
 }
 
@@ -140,6 +161,7 @@ export function serializeAccount(a: MailAccount) {
     address: a.address,
     local_part: a.localPart,
     display_name: a.displayName,
+    forwarding: { to: a.forwardTo, keep_copy: a.forwardKeepCopy },
     created_at: a.createdAt.toISOString(),
     updated_at: a.updatedAt.toISOString(),
   }

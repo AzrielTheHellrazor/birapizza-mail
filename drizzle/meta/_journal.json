@@ -43,6 +43,62 @@
       "when": 1797342647257,
       "tag": "0005_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797346852566,
+      "tag": "0006_jmap_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797347042566,
+      "tag": "0007_jmap_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797347323048,
+      "tag": "0008_jmap_submissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797347545354,
+      "tag": "0009_jmap_notify",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797348822510,
+      "tag": "0010_account_forwarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797349055378,
+      "tag": "0011_invite_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797350007850,
+      "tag": "0012_magic_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797359746344,
+      "tag": "0013_app_domains",
+      "breakpoints": true
     }
   ]
 }

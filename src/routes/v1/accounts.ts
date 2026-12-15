@@ -9,13 +9,32 @@ const displayNameSchema = z.string().trim().min(1).max(200).nullable()
 
 const CreateBody = z.object({
   local_part: localPartSchema,
+  /** A verified custom domain of the app; default its primary domain. */
+  domain: z.string().trim().toLowerCase().max(253).optional(),
   display_name: displayNameSchema.optional(),
   /** Omit to let the service generate one; it is returned once. */
   password: passwordSchema.optional(),
 })
-const UpdateBody = z
-  .object({ display_name: displayNameSchema.optional(), password: passwordSchema.optional() })
-  .refine((b) => b.display_name !== undefined || b.password !== undefined, 'nothing to update')
+function updateBody(maxForwardTargets: number) {
+  const forwarding = z
+    .object({
+      /** External addresses that get a copy of each accepted, non-junk message. */
+      to: z.array(z.email().max(320)).max(maxForwardTargets),
+      /** Also keep the message in this account (default true). */
+      keep_copy: z.boolean().default(true),
+    })
+    .nullable()
+  return z
+    .object({
+      display_name: displayNameSchema.optional(),
+      password: passwordSchema.optional(),
+      forwarding: forwarding.optional(),
+    })
+    .refine(
+      (b) => b.display_name !== undefined || b.password !== undefined || b.forwarding !== undefined,
+      'nothing to update',
+    )
+}
 const ListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(320).optional(),
@@ -23,14 +42,19 @@ const ListQuery = z.object({
 const IdParam = z.uuid()
 
 /** `/v1/accounts`: mailboxes under the calling app's mail domain. */
-export function v1AccountRoutes(accounts: AccountService) {
+export function v1AccountRoutes(
+  accounts: AccountService,
+  opts: { maxForwardTargets?: number } = {},
+) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
+  const UpdateBody = updateBody(opts.maxForwardTargets ?? 5)
 
   return new Hono<AppEnv>()
     .post('/', async (c) => {
       const body = await parseBody(c, CreateBody)
       const { account, generatedPassword } = await accounts.create(c.get('app'), {
         localPart: body.local_part,
+        domain: body.domain,
         displayName: body.display_name,
         password: body.password,
       })
@@ -59,6 +83,10 @@ export function v1AccountRoutes(accounts: AccountService) {
       const account = await accounts.update(c.get('app'), id(c.req.param('id')), {
         displayName: body.display_name,
         password: body.password,
+        forwarding:
+          body.forwarding === undefined
+            ? undefined
+            : body.forwarding && { to: body.forwarding.to, keepCopy: body.forwarding.keep_copy },
       })
       return c.json({ account: serializeAccount(account) })
     })

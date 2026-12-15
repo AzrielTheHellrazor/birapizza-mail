@@ -27,12 +27,13 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/admin/apps` | admin | App'leri listele |
 | GET | `/admin/apps/:id` | admin | App detayı |
 | PATCH | `/admin/apps/:id` | admin | `{ name?, status?: "active" \| "suspended", daily_send_limit? }` |
+| POST | `/admin/feedback` | admin | Şikâyet raporu (ARF, `message/rfc822`) işle |
 | GET | `/admin/apps/:id/dns` | admin | App domaininin MX, SPF, DKIM, DMARC kayıtları |
 | POST | `/admin/apps/:id/keys` | admin | API anahtarı oluştur `{ name }` (anahtar bir kez döner) |
 | GET | `/admin/apps/:id/keys` | admin | Anahtarları listele (gizli kısım olmadan) |
 | DELETE | `/admin/apps/:id/keys/:keyId` | admin | Anahtarı iptal et |
 | GET | `/v1/app` | app anahtarı | Anahtarın ait olduğu app |
-| POST | `/v1/accounts` | app anahtarı | Mail hesabı aç `{ local_part, display_name?, password? }`. Şifre verilmezse üretilir ve bir kez döner |
+| POST | `/v1/accounts` | app anahtarı | Mail hesabı aç `{ local_part, domain?, display_name?, password? }`. Şifre verilmezse üretilir ve bir kez döner |
 | GET | `/v1/accounts?limit=&cursor=` | app anahtarı | Hesapları listele (adrese göre sıralı, `next_cursor` ile sayfalı) |
 | GET | `/v1/accounts/:id` | app anahtarı | Hesap detayı |
 | PATCH | `/v1/accounts/:id` | app anahtarı | `{ display_name?, password? }` |
@@ -55,6 +56,16 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET/PATCH/DELETE | `/v1/webhooks/:id` | app anahtarı | Detay, `{ url?, events?, enabled? }`, sil |
 | POST | `/v1/webhooks/:id/rotate-secret` | app anahtarı | Yeni imza anahtarı |
 | GET | `/v1/webhooks/:id/deliveries?limit=` | app anahtarı | Son gönderimler, durum ve hata ile |
+| POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at? }` → `code` bir kez döner |
+| GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
+| GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
+| POST | `/v1/signup` | yok (davet kodu) | Kodla hesap aç `{ code, local_part?, password, display_name? }` |
+| POST | `/v1/domains` | app anahtarı | Kendi alan adını ekle `{ domain }` → yayınlanacak DNS kayıtları |
+| GET | `/v1/domains`, `/v1/domains/:id` | app anahtarı | Alan adları, durum ve DNS kayıtları |
+| POST | `/v1/domains/:id/verify` | app anahtarı | DNS'i kontrol et; TXT doğruysa alan adı açılır |
+| DELETE | `/v1/domains/:id` | app anahtarı | Alan adını kaldır (üzerinde hesap yoksa) |
+| POST | `/v1/magic-links` | app anahtarı | Kullanıcıya giriş linki yolla `{ email, redirect_url, from?, language?, expires_in_minutes?, metadata?, subject?, text?, html? }` |
+| POST | `/v1/magic-links/verify` | app anahtarı | Linkteki token'ı tek seferlik doğrula `{ token }` → `{ email, metadata }` |
 
 Askıya alınmış (`suspended`) bir app'in anahtarları `403` alır.
 
@@ -65,6 +76,52 @@ Hesap adresi `<local_part>@<slug>.mail.bira.pizza` olur. `local_part` küçük h
 Her hesap Inbox, Drafts, Sent, Junk, Trash, Archive klasörleriyle açılır. Mail modeli JMAP'e (RFC 8621)
 yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flagged`, ...) ile işaretlenir ve
 `thread_id` ile konuşmalara gruplanır. Ham mail `BLOB_DIR` altında SHA-256 adıyla bir kez saklanır.
+
+### Özel alan adları
+
+Her app'in birincil alan adı `<slug>.mail.bira.pizza`'dır. App kendi alan adını da ekleyebilir:
+
+1. `POST /v1/domains { "domain": "ornek.com" }` yayınlanacak kayıtları döner: doğrulama TXT'si
+   (`_biramail.ornek.com` = `biramail-verify=<token>`), MX, SPF, alan adına özel DKIM anahtarı ve DMARC.
+2. Kayıtlar girildikten sonra `POST /v1/domains/:id/verify`. Doğrulama TXT'si bulunursa alan adı
+   `verified` olur; MX, SPF, DKIM ve DMARC durumu da `checks` içinde döner (bilgi amaçlı).
+3. Doğrulanmış alan adında hesap açılır (`POST /v1/accounts { local_part, domain }`), o adrese gelen
+   mail kabul edilir ve o adresten gönderilen mail alan adının kendi DKIM anahtarıyla imzalanır.
+
+Aynı yerel kısım app'in her alan adında ayrı hesap olabilir (`ali@ornek.com` ve
+`ali@shop.mail.bira.pizza`). Bir alan adını birden çok app ekleyebilir ama yalnızca biri doğrulayabilir;
+`mail.bira.pizza` altındaki adlar eklenemez. App başına en fazla 20 alan adı.
+
+### Davet kodları
+
+App, API anahtarıyla davet kodu üretir (`XXXX-XXXX-XXXX`, karışan harfler yok; küçük harf, boşluk ve
+`O`/`I`/`L` yazım hataları tolere edilir). Kodu alan kişi API anahtarı olmadan `POST /v1/signup` ile
+kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak saklanır.
+
+- `max_uses` (varsayılan 1) aşılamaz, eşzamanlı kayıtlarda da. Adres doluysa ya da kayıt başka bir
+  nedenle olmazsa kullanım geri verilir.
+- `local_part` verilirse davet sadece o adresi açar; `expires_at` sonrası ve iptal edilen kodlar `403
+  invalid_invite` alır. Askıdaki app'lerin kodları da çalışmaz.
+- Aynı istemciden 15 dakikada 10 geçersiz kod denemesinden sonra `429` (istemci IP'si Traefik'in
+  eklediği son `X-Forwarded-For` değeri).
+
+### Magic link (uygulamaların kullanıcıları için)
+
+Uygulama kendi kullanıcısına şifresiz giriş linki yollatır; token üretimi, saklama, süre ve tek
+kullanım servisin işidir:
+
+1. `POST /v1/magic-links { email, redirect_url }`. Servis 256 bitlik bir token üretir, sadece hash'ini
+   saklar ve `redirect_url?token=...` linkini `no-reply@<uygulama alan adı>` adresinden (ya da `from`)
+   mailler. Varsayılan metin Türkçe (`language: "en"` İngilizce); `subject`/`text`/`html` ile kendi
+   şablonunu verebilirsin, linkin yeri `{{link}}`. Mail hiçbir klasöre kopyalanmaz.
+2. Kullanıcı linke tıklar, uygulama token'ı alıp `POST /v1/magic-links/verify { token }` çağırır.
+   Cevap `email` ve oluştururken verilen `metadata` olur; token tekrar kullanılamaz.
+
+- Varsayılan süre 15 dakika, en fazla 60 (`expires_in_minutes`). Bilinmeyen, kullanılmış, süresi
+  dolmuş ve başka app'e ait token'lar aynı `401 invalid_token` cevabını alır.
+- `redirect_url` https olmalı (yalnızca localhost için http).
+- Aynı adrese 15 dakikada en fazla 5 link (`429`). Mailler normal gönderim limitinden ve suppression
+  listesinden geçer; `email_id` ile `GET /v1/emails/:id` teslim durumunu verir.
 
 ## Gönderme API'si (Resend yerine)
 
@@ -99,7 +156,7 @@ yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flag
 ## Webhook'lar
 
 Olaylar: `email.sent`, `email.scheduled`, `email.delivered`, `email.delivery_delayed`,
-`email.bounced`, `email.suppressed`, `email.canceled`, `email.received` (gelen mail bir hesaba
+`email.bounced`, `email.suppressed`, `email.canceled`, `email.complained`, `email.received` (gelen mail bir hesaba
 kaydedildiğinde). Gövde `{ "type", "created_at", "data": { ... } }` biçimindedir.
 
 İmza [Standard Webhooks](https://www.standardwebhooks.com) şemasıdır (Resend'in kullandığı Svix ile
@@ -116,6 +173,48 @@ secret'tır.
 `sdk/` altında TypeScript istemcisi (`@birapizza/mail`): gönderme, batch, durum, hesaplar,
 webhook yönetimi ve `verifyWebhook`. Ayrıntılar: [sdk/README.md](sdk/README.md).
 
+## JMAP (masaüstü uygulaması ve webmail)
+
+Servis JMAP sunar (RFC 8620 çekirdek, RFC 8621 mail). İstemci `https://api.mail.bira.pizza/.well-known/jmap`
+adresinden session'ı bulur (`/jmap/session`'a yönlendirir). Giriş, hesabın mail adresi ve şifresiyle HTTP
+Basic'tir; her kullanıcı yalnızca kendi hesabını görür. Aynı adres için 15 dakikada 10 yanlış şifreden sonra
+adres kilitlenir (`429`). Başarılı girişler 5 dakika bellekte tutulur (her istekte scrypt çalışmasın diye);
+şifre değişince bu kayıt geçersiz olur.
+
+Şu an desteklenenler: `Core/echo`, `Mailbox/get`, `Mailbox/query`, `Thread/get`, `Email/get` (gövde yapısı,
+`textBody`/`htmlBody`/`attachments`, `bodyValues`, `header:*` biçimleri) ve `Email/query` (klasör, tarih,
+boyut, keyword, thread keyword, ek, gönderen/alıcı/konu araması; `collapseThreads`, sayfalama). Blob indirme:
+`/jmap/download/{accountId}/{blobId}/{name}?accept={type}`. Bir parçanın blobId'si `<mesaj blobId>_<parça no>`
+biçimindedir.
+
+**Değişiklik takibi:** `Mailbox/changes`, `Email/changes` ve `Thread/changes` desteklenir. Değişiklikler
+veritabanı tetikleyicileriyle `jmap_changes` tablosuna yazılır, yani MX, API, JMAP ve Sent kopyası dahil her
+yazma yolu kapsanır. Bir tipin state'i o hesaptaki en yüksek `modseq`'tir. Aynı hesabın yazmaları
+transaction kilidiyle sıraya girer, böylece geç commit olan bir değişiklik atlanmaz. Sadece okunmamış ve
+toplam sayıları değişen klasörler `updatedProperties` ile bildirilir. `/queryChanges` desteklenmez
+(`cannotCalculateChanges`); istemci sorguyu yeniden çalıştırır.
+
+**Yazma:** `Mailbox/set` (oluştur, yeniden adlandır, taşı, sil; `mailboxHasChild`, `mailboxHasEmail`,
+`onDestroyRemoveEmails`; Inbox silinemez ve rolünü kaybetmez), `Email/set` (keyword ve klasör yamaları,
+silme, taslak oluşturma: adresler, konu, başlıklar, `textBody`/`htmlBody` + `bodyValues`, yüklenmiş blob'dan
+ekler), `Email/import` ve blob yükleme (`POST /jmap/upload/{accountId}`). Bir hesap yalnızca kendi
+mesajlarının ve kendi yüklediği blob'ları kullanabilir. Aynı istekte `#creationId` referansları çalışır.
+
+**Gönderme (`urn:ietf:params:jmap:submission`):** her hesabın tek bir `Identity`'si vardır (adresi sabit, adı
+hesabın görünen adı). `EmailSubmission/set` bir Email'i giden kuyruğa koyar: From tam olarak hesabın adresi
+olmalı (`forbiddenFrom`), zarf göndericisi değiştirilemez (`forbiddenMailFrom`), en fazla 50 alıcı, Bcc
+başlığı gönderilmeden önce silinir, app'in günlük limiti `forbiddenToSend` döndürür. `onSuccessUpdateEmail`
+ve `onSuccessDestroyEmail` (taslağı Sent'e taşımak için) aynı yanıtta örtük bir `Email/set` olarak çalışır.
+`deliveryStatus` giden kuyruktaki alıcı durumlarından gelir; teslim olunca `EmailSubmission/changes` bunu
+bildirir. Gönderim geri alınamaz (`undoStatus` hep `final`), zamanlanmış gönderim yoktur.
+
+**Anlık bildirim:** `GET /jmap/eventsource?types=*&closeafter=no&ping=30` bağlantı açılınca mevcut state'leri,
+sonra her değişikliği `event: state` (StateChange) olarak gönderir. Değişiklik günlüğü Postgres `NOTIFY` ile
+haber verir; servis ilk push istemcisi gelince tek bir `LISTEN` bağlantısı açar. `ping` en az 10, en çok 300
+saniyedir; hesap başına en fazla 10 açık bağlantı.
+
+Henüz yok: gövde içinde tam metin arama (`body` filtresi şimdilik yalnızca önizlemede arar).
+
 ## Gelen mail (SMTP)
 
 Servis `SMTP_INBOUND_PORT` (varsayılan 2525, üretimde host'un 25'i buraya yönlendirilir) üzerinde MX olarak
@@ -125,7 +224,49 @@ mail kabul eder. Yalnızca aktif app'lerin var olan hesaplarına gelen mail alı
 `Delivered-To` ve `Received` başlıkları eklenerek alıcının Inbox'ına yazılır. Bu dinleyicide AUTH
 yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır.
 
-Henüz yok: SPF/DKIM/DMARC doğrulama, spam filtresi ve bağlantı hız sınırı.
+**Doğrulama (`SMTP_INBOUND_AUTH`, varsayılan açık):** her mail için SPF, DKIM, ARC ve DMARC kontrol
+edilir (mailauth) ve sonuç `Authentication-Results` ile `Received-SPF` başlıkları olarak eklenir. Gönderenin
+sahte olarak eklediği, bizim host adımızı taşıyan `Authentication-Results` başlıkları silinir. DMARC `fail`
+olduğunda domainin politikası uygulanır: `p=reject` mail `550 5.7.1` ile reddedilir (geçerli bir ARC zinciri
+varsa, yani bir forwarder ya da liste hizalamayı bozduysa Junk'a düşer), `p=quarantine` Junk klasörüne,
+`p=none` Inbox'a gider. DNS geçici hatası (`temperror`) maili hiçbir zaman reddetmez; SPF ya da DKIM
+hatası tek başına teslimatı değiştirmez, karar spam filtresine kalır.
+
+**Bağlantı sınırı:** bir IPv4 adresi ya da IPv6 /64 en fazla `SMTP_INBOUND_MAX_CONN_PER_IP` (10) açık
+bağlantı ve dakikada `SMTP_INBOUND_CONN_PER_MINUTE` (60) yeni bağlantı açabilir; fazlası
+`421 4.7.0` alır ve sonra tekrar dener. Docker'da çalışırken kaynak IP'nin korunması gerekir (userland
+proxy değil, iptables DNAT ya da host network), yoksa tüm mail aynı IP'den geliyor görünür.
+
+**Spam filtresi (Rspamd, `RSPAMD_URL`):** doğrulamadan geçen her mail, zarf bilgileriyle (IP, HELO,
+MAIL FROM, RCPT) Rspamd'nin `/checkv2` uç noktasına gönderilir. Rspamd'nin önerdiği eylem uygulanır:
+`no action` Inbox, `add header`/`rewrite subject` Junk, `greylist`/`soft reject` `451 4.7.1` (gönderen
+tekrar dener), `reject` `550 5.7.1`. Sonuç `X-Spam`, `X-Spam-Score`, `X-Rspamd-Action` ve
+`X-Rspamd-Symbols` başlıklarıyla yazılır; gönderenin koyduğu aynı adlı başlıklar silinir. Rspamd
+cevap vermezse ya da hata verirse (`RSPAMD_TIMEOUT_MS`, 15 sn) mail taranmadan kabul edilir.
+Üretimde Rspamd ve Redis aynı compose yığınında yan konteyner olarak çalışır, dışarıya port açmaz;
+greylisting kapalıdır.
+
+### Yönlendirme
+
+Bir hesaba dış adresler tanımlanınca gelen her mailin bir kopyası o adreslere gider:
+
+```http
+PATCH /v1/accounts/:id
+{ "forwarding": { "to": ["ali@gmail.com"], "keep_copy": true } }
+```
+
+`keep_copy: false` ise mail hesapta tutulmaz (yönlendirme kuyruğa alınamazsa, örneğin günlük limit
+dolduysa, mail yine hesaba konur). `"forwarding": null` kapatır. Hesap başına en fazla
+`FORWARD_MAX_TARGETS` (5) adres.
+
+- Mail değiştirilmeden, yalnızca bizim iz başlıklarımızla gider; göndericinin DKIM imzası bozulmaz,
+  üstüne uygulama alan adının DKIM imzası eklenir. Gönderim normal giden kuyruktan geçer: günlük
+  limit, ısınma temposu ve suppression listesi geçerlidir.
+- Zarf göndericisi SRS ile yeniden yazılır (`SRS0=hash=tt=domain=local@<uygulama alan adı>`), böylece
+  sonraki sunucuda SPF geçer. Anahtar `SRS_SECRET` (yoksa `ADMIN_TOKEN`'dan türetilir), adresler 21
+  gün geçerlidir. Geçerli SRS adresine gelen geri dönüşler kabul edilip atılır, sahte olanlar `550`.
+- Junk'a düşen mail, boş göndericili mail (bounce) ve bu hesaptan zaten geçmiş mail (`Delivered-To`
+  döngüsü) ya da 25'ten fazla `Received` başlığı olan mail yönlendirilmez.
 
 ## Giden mail (Resend ve Stalwart relay'inin yerine)
 
@@ -146,6 +287,31 @@ SMTP oturumu açılır.
   anahtarı ilk çağrıda üretilir.
 
 Birden çok süreç güvenle çalışabilir: alıcılar `FOR UPDATE SKIP LOCKED` ve süreli kilitle alınır.
+
+### Şikâyetler (FBL)
+
+Microsoft JMRP, Yahoo CFL gibi döngülerin gönderdiği ARF raporları (RFC 5965) iki yoldan işlenir:
+bizim MX'imize gelen herhangi bir mail ARF ise otomatik, ya da `POST /admin/feedback` ile elle.
+Rapor, orijinal `Message-ID` ile bizim gönderdiğimiz maile eşlenir; şikâyet eden alıcı app'in
+suppression listesine (`complaint`) girer ve `email.complained` webhook'u kuyruğa alınır. Alıcıyı
+gizleyen raporlarda (Yahoo) mail tek alıcılıysa o alıcı kullanılır, değilse yalnızca olay kaydedilir.
+
+### IP ısınması ve sağlayıcı temposu
+
+Değerler Batu'nun onayladığı ısınma planından (15 Aralık 2026) gelir ve env ile değişir:
+
+| Ayar | Varsayılan | Etki |
+|---|---|---|
+| `WARMUP_START` | boş | Isınmanın 1. günü (`YYYY-MM-DD`). Boşsa günlük ve saatlik tavan yok |
+| `WARMUP_SCHEDULE` | `1:50,2:100,...,35:25000` | Günlük tavan basamakları (tüm teslim denemeleri, 24 saatlik kayan pencere) |
+| `OUTBOUND_PROVIDER_HOURLY_FRACTION` | `0.1` | Gmail, Microsoft ve Yahoo'ya saatte en çok günlük tavanın bu kadarı |
+| `OUTBOUND_PROVIDER_CONNECTIONS` | `2` | Sağlayıcı başına eş zamanlı SMTP oturumu |
+| `OUTBOUND_IPV4_ONLY` | `true` | Yalnızca IPv4 ile bağlan (itibar tek adreste birikir) |
+
+Tavan dolunca mail düşürülmez, kuyrukta bekler; bu bekleme deneme sayılmaz (deneme sayısı ve olay kaydı artmaz).
+Bir sağlayıcı `421` veya `4.7.x` (Gmail 4.7.28, Microsoft S3150) dönerse o sağlayıcıya
+gönderim 15 dakika durur, tekrarında süre iki katına çıkar (en çok 4 saat); başarılı bir teslim
+duraklamayı sıfırlar.
 
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.

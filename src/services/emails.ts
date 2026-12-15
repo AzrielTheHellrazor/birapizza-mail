@@ -16,6 +16,7 @@ import { ApiError, notFound } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import { recordEmailEvents } from '../webhooks/events.js'
+import { assertOwnAddress, domainOf } from './domains.js'
 import type { MessageStore } from './messages.js'
 
 export const MAX_RECIPIENTS = 50
@@ -166,11 +167,7 @@ export class EmailService {
     const from = parseAddresses('from', input.from)
     const sender = from[0]
     if (from.length !== 1 || !sender) throw invalid('from', 'Provide exactly one sender')
-    if (!sender.address.endsWith(`@${app.mailDomain}`)) {
-      throw new ApiError(422, 'invalid_sender', `Sender must be an address of ${app.mailDomain}`, [
-        { path: 'from', message: `Sender must be an address of ${app.mailDomain}` },
-      ])
-    }
+    await assertOwnAddress(this.db, app, sender.address)
     const to = parseAddresses('to', input.to)
     const cc = parseAddresses('cc', input.cc)
     const bcc = parseAddresses('bcc', input.bcc)
@@ -209,7 +206,7 @@ export class EmailService {
       text: input.text,
       html: input.html,
       headers: input.headers,
-      messageId: `<${randomUUID()}@${app.mailDomain}>`,
+      messageId: `<${randomUUID()}@${domainOf(sender.address)}>`,
       date: scheduledAt ?? this.now(),
       attachments: input.attachments?.map((a) => ({
         filename: a.filename,

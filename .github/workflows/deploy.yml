@@ -1,0 +1,104 @@
+name: Deploy
+
+# main is the production branch: every push to main is tested, built and
+# deployed to the devserver. Development happens on dev; main only moves
+# through a release PR (dev -> main).
+#
+# Safety switches (set by a repo admin, see deploy/README.md):
+# - repository variable DEPLOY_ENABLED must be "true", otherwise the deploy job
+#   is skipped (tests and image build still run);
+# - the "production" environment only accepts the main branch, so its SSH
+#   secrets are unreachable from any other ref.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/batuyilmazer/birapizza-mail
+
+jobs:
+  ci:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+    with:
+      skip-image: true
+
+  image:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=main
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ vars.DEPLOY_PLATFORM || 'linux/amd64' }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: image
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://${{ vars.DEPLOY_PUBLIC_HOST || 'api.mail.bira.pizza' }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEPLOY_SSH_KEY" || { echo "::error::DEPLOY_SSH_KEY secret missing"; exit 1; }
+          test -n "$DEPLOY_KNOWN_HOSTS" || { echo "::error::DEPLOY_KNOWN_HOSTS secret missing"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy ~/.ssh/known_hosts
+      - name: Deploy ${{ github.sha }}
+        env:
+          SSH_TARGET: ${{ vars.DEPLOY_SSH_USER || 'root' }}@${{ vars.DEPLOY_SSH_HOST || '178.105.247.37' }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          { printf '%s\n' "$GHCR_TOKEN"; cat deploy/docker-compose.yml; } |
+            ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 "$SSH_TARGET" deploy "$GITHUB_SHA"
+      - name: Check public health
+        if: vars.DEPLOY_PUBLIC_HOST != ''
+        run: |
+          for i in $(seq 1 12); do
+            if curl -fsS "https://${{ vars.DEPLOY_PUBLIC_HOST }}/health/ready"; then exit 0; fi
+            sleep 5
+          done
+          echo "::error::https://${{ vars.DEPLOY_PUBLIC_HOST }}/health/ready did not answer"
+          exit 1

@@ -76,6 +76,8 @@ export interface Account {
   address: string
   local_part: string
   display_name: string | null
+  /** Copies of incoming mail go to `to`; with keep_copy false they are not kept here. */
+  forwarding: { to: string[]; keep_copy: boolean }
   created_at: string
   updated_at: string
 }
@@ -88,7 +90,47 @@ export type WebhookEventType =
   | 'email.bounced'
   | 'email.suppressed'
   | 'email.canceled'
+  | 'email.complained'
   | 'email.received'
+
+export interface Invite {
+  id: string
+  /** First four characters of the code. */
+  hint: string
+  note: string | null
+  local_part: string | null
+  max_uses: number
+  uses: number
+  expires_at: string | null
+  revoked_at: string | null
+  created_at: string
+}
+
+export interface MagicLink {
+  id: string
+  email: string
+  /** Outbound email that carried the link; see `emails.get`. */
+  email_id: string | null
+  metadata: Record<string, unknown> | null
+  expires_at: string
+  used_at: string | null
+  created_at: string
+}
+
+export interface Domain {
+  id: string
+  domain: string
+  status: 'pending' | 'verified'
+  verified_at: string | null
+  created_at: string
+}
+
+export interface DnsRecord {
+  type: 'TXT' | 'MX'
+  name: string
+  value: string
+  priority?: number
+}
 
 export interface Webhook {
   id: string
@@ -227,9 +269,10 @@ export class BiraMail {
   }
 
   readonly accounts = {
-    create: (a: { localPart: string; displayName?: string; password?: string }) =>
+    create: (a: { localPart: string; domain?: string; displayName?: string; password?: string }) =>
       this.request<{ account: Account; password?: string }>('POST', '/v1/accounts', {
         local_part: a.localPart,
+        domain: a.domain,
         display_name: a.displayName,
         password: a.password,
       }),
@@ -245,12 +288,100 @@ export class BiraMail {
     },
     get: (id: string) =>
       this.request<{ account: Account }>('GET', `/v1/accounts/${encodeURIComponent(id)}`),
-    update: (id: string, patch: { displayName?: string | null; password?: string }) =>
+    update: (
+      id: string,
+      patch: {
+        displayName?: string | null
+        password?: string
+        /** null turns forwarding off. */
+        forwarding?: { to: string[]; keepCopy?: boolean } | null
+      },
+    ) =>
       this.request<{ account: Account }>('PATCH', `/v1/accounts/${encodeURIComponent(id)}`, {
         display_name: patch.displayName,
         password: patch.password,
+        forwarding:
+          patch.forwarding === undefined
+            ? undefined
+            : patch.forwarding && { to: patch.forwarding.to, keep_copy: patch.forwarding.keepCopy },
       }),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
+  }
+
+  readonly invites = {
+    /** The code is returned only here; store or send it right away. */
+    create: (
+      i: { note?: string; localPart?: string; maxUses?: number; expiresAt?: Date | string } = {},
+    ) =>
+      this.request<{ invite: Invite; code: string }>('POST', '/v1/invites', {
+        note: i.note,
+        local_part: i.localPart,
+        max_uses: i.maxUses,
+        expires_at: i.expiresAt instanceof Date ? i.expiresAt.toISOString() : i.expiresAt,
+      }),
+    list: () => this.request<{ invites: Invite[] }>('GET', '/v1/invites'),
+    get: (id: string) =>
+      this.request<{ invite: Invite }>('GET', `/v1/invites/${encodeURIComponent(id)}`),
+    revoke: (id: string) =>
+      this.request<{ invite: Invite }>('DELETE', `/v1/invites/${encodeURIComponent(id)}`),
+  }
+
+  /** Opens an account with an invite code (the endpoint itself needs no API key). */
+  signup(s: { code: string; localPart?: string; password: string; displayName?: string }) {
+    return this.request<{ account: Account }>('POST', '/v1/signup', {
+      code: s.code,
+      local_part: s.localPart,
+      password: s.password,
+      display_name: s.displayName,
+    })
+  }
+
+  readonly magicLinks = {
+    /** Mails a sign-in link to `email`; the link is `redirectUrl` with `token=...` appended. */
+    send: (m: {
+      email: string
+      redirectUrl: string
+      from?: string
+      language?: 'tr' | 'en'
+      expiresInMinutes?: number
+      metadata?: Record<string, unknown>
+      /** Own template; text and html must contain `{{link}}`. */
+      subject?: string
+      text?: string
+      html?: string
+    }) =>
+      this.request<{ magic_link: MagicLink }>('POST', '/v1/magic-links', {
+        email: m.email,
+        redirect_url: m.redirectUrl,
+        from: m.from,
+        language: m.language,
+        expires_in_minutes: m.expiresInMinutes,
+        metadata: m.metadata,
+        subject: m.subject,
+        text: m.text,
+        html: m.html,
+      }),
+    /** Consumes the token from the link; fails with 401 if unknown, used or expired. */
+    verify: (token: string) =>
+      this.request<{ magic_link: MagicLink }>('POST', '/v1/magic-links/verify', { token }),
+  }
+
+  readonly domains = {
+    /** Returns the DNS records to publish; then call `verify`. */
+    create: (domain: string) =>
+      this.request<{ domain: Domain; records: DnsRecord[] }>('POST', '/v1/domains', { domain }),
+    list: () => this.request<{ domains: Domain[] }>('GET', '/v1/domains'),
+    get: (id: string) =>
+      this.request<{ domain: Domain; records: DnsRecord[] }>(
+        'GET',
+        `/v1/domains/${encodeURIComponent(id)}`,
+      ),
+    verify: (id: string) =>
+      this.request<{
+        domain: Domain
+        checks: { verification: boolean; mx: boolean; spf: boolean; dkim: boolean; dmarc: boolean }
+      }>('POST', `/v1/domains/${encodeURIComponent(id)}/verify`),
+    remove: (id: string) => this.request<null>('DELETE', `/v1/domains/${encodeURIComponent(id)}`),
   }
 
   readonly webhooks = {

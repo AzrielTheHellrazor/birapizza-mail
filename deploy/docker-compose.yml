@@ -1,0 +1,108 @@
+# biramail production stack on the devserver.
+#
+# Lives at /server/services/biramail. The deploy workflow uploads this file and
+# sets BIRAMAIL_TAG in .env; secrets stay on the server in app.env and db.env.
+# It publishes NO host ports: HTTP goes through Traefik on the shared `proxy`
+# network, and Stalwart keeps 25/465/587/143/993/4190.
+
+name: biramail
+
+services:
+  app:
+    image: ghcr.io/batuyilmazer/birapizza-mail:${BIRAMAIL_TAG:?BIRAMAIL_TAG is not set}
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      PORT: "3000"
+      BLOB_DIR: /var/lib/biramail/blobs
+      RSPAMD_URL: http://rspamd:11333
+    volumes:
+      - biramail-data:/var/lib/biramail
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [default, proxy]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    mem_limit: 512m
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.biramail.rule: Host(`${BIRAMAIL_HOST:-api.mail.bira.pizza}`)
+      traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-https}
+      traefik.http.routers.biramail.tls.certresolver: letsencrypt
+      traefik.http.services.biramail.loadbalancer.server.port: "3000"
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: db.env
+    volumes:
+      - biramail-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  # Spam scanner for inbound mail. Only reachable on the stack's own network;
+  # if it is down the app accepts mail unscanned.
+  rspamd:
+    image: rspamd/rspamd:4.3
+    restart: unless-stopped
+    depends_on: [redis]
+    volumes:
+      - biramail-rspamd:/var/lib/rspamd
+    configs:
+      - source: rspamd-worker-normal
+        target: /etc/rspamd/local.d/worker-normal.inc
+      - source: rspamd-worker-controller
+        target: /etc/rspamd/local.d/worker-controller.inc
+      - source: rspamd-redis
+        target: /etc/rspamd/local.d/redis.conf
+      - source: rspamd-greylist
+        target: /etc/rspamd/local.d/greylist.conf
+    mem_limit: 512m
+
+  # Bayes statistics, fuzzy hashes and reputation for Rspamd.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --save 300 10 --maxmemory 200mb --maxmemory-policy allkeys-lru
+    volumes:
+      - biramail-redis:/data
+    mem_limit: 256m
+
+configs:
+  rspamd-worker-normal:
+    content: |
+      bind_socket = "*:11333";
+  rspamd-worker-controller:
+    content: |
+      bind_socket = "127.0.0.1:11334";
+  rspamd-redis:
+    content: |
+      servers = "redis:6379";
+  # Greylisting delays every first mail by minutes; off until we decide otherwise.
+  rspamd-greylist:
+    content: |
+      enabled = false;
+
+networks:
+  proxy:
+    external: true
+
+volumes:
+  biramail-data:
+    name: biramail-data
+  biramail-pg:
+    name: biramail-pg
+  biramail-rspamd:
+    name: biramail-rspamd
+  biramail-redis:
+    name: biramail-redis

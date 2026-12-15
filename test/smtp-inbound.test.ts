@@ -23,7 +23,7 @@ beforeAll(async () => {
     accounts: new AccountService(t.db, store),
     store,
     logger: silentLogger,
-    onDelivered: (e) => delivered.push(e),
+    onDelivered: ({ accountId, messageId }) => delivered.push({ accountId, messageId }),
   })
   await new Promise<void>((resolve) => smtp.listen(0, '127.0.0.1', resolve))
   port = (smtp.server.address() as AddressInfo).port

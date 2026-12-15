@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js'
 import { createDb } from '../src/db/client.js'
 import { runMigrations } from '../src/db/migrate.js'
 import { silentLogger } from '../src/lib/logger.js'
+import type { DomainResolver } from '../src/services/domains.js'
 import { FsBlobStore } from '../src/store/blobs.js'
 
 /** Response whose JSON body is untyped, so tests can assert on it freely. */
@@ -18,8 +19,8 @@ const url =
   process.env.TEST_DATABASE_URL ?? 'postgres://biramail:biramail@localhost:5432/biramail_test'
 
 /** Real PostgreSQL test harness: migrates once per file, truncates between tests. */
-export async function setupTestApp() {
-  const { db, close } = createDb(url, { max: 2 })
+export async function setupTestApp(opts: { resolver?: DomainResolver } = {}) {
+  const { db, listen, close } = createDb(url, { max: 3 })
   await runMigrations(db)
   const blobs = new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-')))
   const app = createApp({
@@ -31,7 +32,9 @@ export async function setupTestApp() {
       SMTP_HOSTNAME: 'mx.example.test',
     },
     blobs,
+    listen,
     logger: silentLogger,
+    resolver: opts.resolver,
   })
 
   const request = async (
@@ -80,7 +83,7 @@ export async function setupTestApp() {
     admin,
     reset: () =>
       db.execute(
-        sql`truncate table webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
+        sql`truncate table jmap_changes, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
       ),
     close,
   }

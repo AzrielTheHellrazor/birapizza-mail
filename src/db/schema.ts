@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -68,13 +69,18 @@ export const mailAccounts = pgTable(
     displayName: text('display_name'),
     /** scrypt hash (see `lib/password.ts`). Used for IMAP/JMAP/SMTP login later. */
     passwordHash: text('password_hash').notNull(),
+    /** External addresses that get a copy of every accepted, non-junk message (forwarding). */
+    forwardTo: text('forward_to').array().notNull().default(sql`'{}'::text[]`),
+    /** With forwarding on: also keep the message in this account (false: forward only). */
+    forwardKeepCopy: boolean('forward_keep_copy').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
       .$onUpdate(() => sql`now()`),
   },
-  (t) => [unique('mail_accounts_app_local_part_unique').on(t.appId, t.localPart)],
+  // The address is unique; the same local part may exist on each of the app's domains.
+  (t) => [index('mail_accounts_app_id_idx').on(t.appId)],
 )
 
 export type App = typeof apps.$inferSelect
@@ -196,7 +202,8 @@ export const dkimKeys = pgTable(
     active: boolean('active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique('dkim_keys_domain_selector_unique').on(t.domain, t.selector)],
+  // Per app: a second app may claim a custom domain (it cannot verify it while another app holds it).
+  (t) => [unique('dkim_keys_app_domain_selector_unique').on(t.appId, t.domain, t.selector)],
 )
 
 /** A message accepted for outbound delivery. The signed raw bytes are in the blob store. */
@@ -290,7 +297,7 @@ export const emailEvents = pgTable(
       .notNull()
       .references(() => outboundMessages.id, { onDelete: 'cascade' }),
     recipient: text('recipient').notNull(),
-    /** queued | scheduled | delivered | deferred | bounced | suppressed | canceled */
+    /** queued | scheduled | delivered | deferred | bounced | suppressed | canceled | complained */
     type: text('type').notNull(),
     detail: text('detail'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -382,3 +389,159 @@ export type WebhookDelivery = typeof webhookDeliveries.$inferSelect
 export type DkimKey = typeof dkimKeys.$inferSelect
 export type OutboundMessage = typeof outboundMessages.$inferSelect
 export type OutboundRecipient = typeof outboundRecipients.$inferSelect
+
+/**
+ * JMAP change log (RFC 8620 section 5.2). Rows are written by database triggers on mailboxes,
+ * messages and message_mailboxes, so every writer (MX, API, JMAP, Sent copies) is covered. The
+ * state of a type is the highest `modseq` of its rows for the account.
+ */
+export const jmapChanges = pgTable(
+  'jmap_changes',
+  {
+    modseq: bigint('modseq', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    accountId: uuid('account_id').notNull(),
+    /** `Mailbox`, `Email` or `Thread`. */
+    type: text('type').notNull(),
+    objectId: uuid('object_id').notNull(),
+    /** `created`, `updated` or `destroyed`. */
+    change: text('change').notNull(),
+    /** A mailbox change that only touched its message counts. */
+    countsOnly: boolean('counts_only').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('jmap_changes_account_type_modseq').on(t.accountId, t.type, t.modseq)],
+)
+
+/** Blobs a JMAP client uploaded (RFC 8620 section 6.1); an account may only use its own. */
+export const jmapUploads = pgTable(
+  'jmap_uploads',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    blobId: text('blob_id').notNull(),
+    type: text('type').notNull(),
+    size: integer('size').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.blobId] })],
+)
+
+/** JMAP EmailSubmission (RFC 8621 section 7): links an outbound message to the Email it sent. */
+export const jmapSubmissions = pgTable(
+  'jmap_submissions',
+  {
+    /** Same id as the outbound message. */
+    id: uuid('id')
+      .primaryKey()
+      .references(() => outboundMessages.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    identityId: text('identity_id').notNull(),
+    /** The Email may be deleted later; the submission stays. */
+    emailId: uuid('email_id').notNull(),
+    threadId: uuid('thread_id').notNull(),
+    envelope: jsonb('envelope')
+      .$type<{ mailFrom: { email: string }; rcptTo: { email: string }[] }>()
+      .notNull(),
+    sendAt: timestamp('send_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('jmap_submissions_account_idx').on(t.accountId, t.sendAt)],
+)
+
+/** Invite code: lets someone without an API key open one account in the app (`POST /v1/signup`). */
+export const inviteCodes = pgTable(
+  'invite_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the normalized code. The code itself is shown once at creation. */
+    codeHash: text('code_hash').notNull().unique(),
+    /** First characters of the code, to recognise it in lists. */
+    hint: text('hint').notNull(),
+    note: text('note'),
+    /** When set, the invite can only open this address. */
+    localPart: text('local_part'),
+    maxUses: integer('max_uses').notNull().default(1),
+    uses: integer('uses').notNull().default(0),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('invite_codes_app_id_idx').on(t.appId)],
+)
+
+/** Which account each use of an invite created. */
+export const inviteRedemptions = pgTable(
+  'invite_redemptions',
+  {
+    inviteId: uuid('invite_id')
+      .notNull()
+      .references(() => inviteCodes.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.inviteId, t.accountId] })],
+)
+
+export type InviteCode = typeof inviteCodes.$inferSelect
+
+/** Passwordless sign-in links that apps send to their own users (`/v1/magic-links`). */
+export const magicLinks = pgTable(
+  'magic_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** The user's address (lowercase); it does not have to be one of our accounts. */
+    email: text('email').notNull(),
+    /** SHA-256 of the token. The token itself only travels in the email. */
+    tokenHash: text('token_hash').notNull().unique(),
+    redirectUrl: text('redirect_url').notNull(),
+    /** Opaque data the app gets back on verification (e.g. its user id or a return path). */
+    metadata: jsonb('metadata'),
+    /** Outbound message that carried the link, for delivery status. */
+    emailId: uuid('email_id').references(() => outboundMessages.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('magic_links_app_email_idx').on(t.appId, t.email, t.createdAt)],
+)
+
+export type MagicLink = typeof magicLinks.$inferSelect
+
+/**
+ * Extra mail domains of an app (its own domains, e.g. `bira.pizza`). The primary domain
+ * `<slug>.<MAIL_BASE_DOMAIN>` is not listed here. A domain only receives and sends mail once it is
+ * verified, and only one app can hold a verified domain.
+ */
+export const appDomains = pgTable(
+  'app_domains',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** Lowercase, no trailing dot. */
+    domain: text('domain').notNull(),
+    /** Published as TXT `_biramail.<domain>` = `biramail-verify=<token>`. */
+    verificationToken: text('verification_token').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('app_domains_app_domain_unique').on(t.appId, t.domain),
+    uniqueIndex('app_domains_verified_domain_unique')
+      .on(t.domain)
+      .where(sql`${t.verifiedAt} is not null`),
+  ],
+)
+
+export type AppDomain = typeof appDomains.$inferSelect
