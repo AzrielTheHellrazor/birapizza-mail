@@ -21,6 +21,20 @@ export interface EnqueueInput {
   recipients: string[]
   /** Complete RFC 5322 message, unsigned. */
   raw: Buffer
+  /** Delivery starts at this time instead of now. */
+  scheduledAt?: Date | null
+  /** Summary stored for status queries (send API). */
+  summary?: MessageSummary
+}
+
+export interface MessageSummary {
+  fromHeader: string
+  subject: string
+  to: string[]
+  cc: string[]
+  bcc: string[]
+  replyTo: string[]
+  tags: { name: string; value: string }[]
 }
 
 export interface EnqueueResult {
@@ -43,6 +57,18 @@ export class OutboundQueue {
     private readonly blobs: BlobStore,
   ) {}
 
+  /** Throws 429 unless the app may create `count` more messages within its 24 hour limit. */
+  async assertWithinLimit(app: App, count = 1): Promise<void> {
+    const sentToday = await this.countLast24h(app.id)
+    if (sentToday + count > app.dailySendLimit) {
+      throw new ApiError(
+        429,
+        'daily_limit_reached',
+        `This app may send ${app.dailySendLimit} messages per 24 hours`,
+      )
+    }
+  }
+
   async enqueue(input: EnqueueInput): Promise<EnqueueResult> {
     const { app } = input
     const mailFrom = input.mailFrom.toLowerCase()
@@ -52,14 +78,8 @@ export class OutboundQueue {
     const recipients = [...new Set(input.recipients.map((r) => r.trim().toLowerCase()))]
     if (recipients.length === 0) throw new ApiError(422, 'no_recipients', 'No recipients')
 
-    const sentToday = await this.countLast24h(app.id)
-    if (sentToday >= app.dailySendLimit) {
-      throw new ApiError(
-        429,
-        'daily_limit_reached',
-        `This app may send ${app.dailySendLimit} messages per 24 hours`,
-      )
-    }
+    await this.assertWithinLimit(app)
+    const scheduledAt = input.scheduledAt ?? null
 
     const suppressed = new Set(
       (
@@ -85,6 +105,8 @@ export class OutboundQueue {
           blobId,
           size: signed.length,
           messageIdHeader: parsed.messageIdHeader,
+          scheduledAt,
+          ...input.summary,
         })
         .returning()
       if (!message) throw new Error('insert returned no row')
@@ -94,6 +116,7 @@ export class OutboundQueue {
           address,
           domain: domainOf(address),
           status: suppressed.has(address) ? ('suppressed' as const) : ('queued' as const),
+          ...(scheduledAt ? { nextAttemptAt: scheduledAt } : {}),
         })),
       )
       await tx.insert(emailEvents).values(
@@ -101,7 +124,7 @@ export class OutboundQueue {
           appId: app.id,
           messageId: message.id,
           recipient,
-          type: suppressed.has(recipient) ? 'suppressed' : 'queued',
+          type: suppressed.has(recipient) ? 'suppressed' : scheduledAt ? 'scheduled' : 'queued',
         })),
       )
       return {

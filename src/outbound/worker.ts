@@ -192,7 +192,8 @@ export class DeliveryWorker {
   ) {
     const now = this.now()
     const attempts = r.attempts + 1
-    const expired = now.getTime() - message.createdAt.getTime() >= MAX_QUEUE_AGE_MS
+    const queuedSince = message.scheduledAt ?? message.createdAt
+    const expired = now.getTime() - queuedSince.getTime() >= MAX_QUEUE_AGE_MS
     const bounced = res.outcome === 'perm' || (res.outcome === 'temp' && expired)
     const response = res.outcome === 'temp' && expired ? `expired: ${res.response}` : res.response
 
