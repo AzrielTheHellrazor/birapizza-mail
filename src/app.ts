@@ -7,6 +7,7 @@ import type { Logger } from './lib/logger.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
 import { OutboundQueue } from './outbound/queue.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
+import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
@@ -56,6 +57,8 @@ export function createApp({ db, config, logger, blobs }: AppDeps) {
     '/admin/apps',
     adminAppRoutes(apps, db, config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN),
   )
+
+  app.route('/admin/feedback', adminFeedbackRoutes(db))
 
   app.use('/v1/*', appAuth(apps))
   app.route('/v1/app', v1AppRoutes())
