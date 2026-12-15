@@ -56,7 +56,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET/PATCH/DELETE | `/v1/webhooks/:id` | app anahtarı | Detay, `{ url?, events?, enabled? }`, sil |
 | POST | `/v1/webhooks/:id/rotate-secret` | app anahtarı | Yeni imza anahtarı |
 | GET | `/v1/webhooks/:id/deliveries?limit=` | app anahtarı | Son gönderimler, durum ve hata ile |
-| POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at? }` → `code` bir kez döner |
+| POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at?, send? }` → `code` bir kez döner |
 | GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
 | GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
 | POST | `/v1/signup` | yok (davet kodu) | Kodla hesap aç `{ code, local_part?, password, display_name? }` |
@@ -64,6 +64,8 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/domains`, `/v1/domains/:id` | app anahtarı | Alan adları, durum ve DNS kayıtları |
 | POST | `/v1/domains/:id/verify` | app anahtarı | DNS'i kontrol et; TXT doğruysa alan adı açılır |
 | DELETE | `/v1/domains/:id` | app anahtarı | Alan adını kaldır (üzerinde hesap yoksa) |
+| GET | `/v1/templates` | app anahtarı | Hazır şablonlar ve değişkenleri |
+| POST | `/v1/templates/:name/preview` | app anahtarı | Şablonu dene `{ variables, language? }` → `{ subject, html, text }` |
 | POST | `/v1/magic-links` | app anahtarı | Kullanıcıya giriş linki yolla `{ email, redirect_url, from?, language?, expires_in_minutes?, metadata?, subject?, text?, html? }` |
 | POST | `/v1/magic-links/verify` | app anahtarı | Linkteki token'ı tek seferlik doğrula `{ token }` → `{ email, metadata }` |
 
@@ -105,6 +107,33 @@ kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak s
 - Aynı istemciden 15 dakikada 10 geçersiz kod denemesinden sonra `429` (istemci IP'si Traefik'in
   eklediği son `X-Forwarded-For` değeri).
 
+### Hazır şablonlar
+
+`POST /v1/emails` (ve `/batch`) `html`/`text` yerine bir şablon alabilir:
+
+```json
+{
+  "from": "no-reply@shop.mail.bira.pizza",
+  "to": "ayse@example.com",
+  "template": { "name": "verification_code", "variables": { "code": "482913", "expires_in_minutes": 10 }, "language": "tr" }
+}
+```
+
+| Şablon | Değişkenler |
+|---|---|
+| `verify_email` | `link`, `expires_in_minutes?` |
+| `verification_code` | `code` (4-10 harf/rakam), `expires_in_minutes?` |
+| `password_reset` | `link`, `expires_in_minutes?` |
+| `magic_link` | `link`, `expires_in_minutes?` |
+| `invite` | `code`, `signup_url?`, `inviter?` |
+| `notice` | `title`, `message`, `action_url?`, `action_label?` |
+
+Dil `tr` (varsayılan) veya `en`. Konu şablondan gelir, istekte `subject` verilirse o kullanılır. Başlıkta
+app'in adı görünür. Değişkenler HTML'de kaçışlanır, linkler yalnızca http(s) olabilir. Magic link
+maili `magic_link` şablonunu kullanır; `POST /v1/invites` içinde
+`send: { email, signup_url?, inviter?, language?, from? }` verilirse kod `invite` şablonuyla mail
+atılır (gönderilemezse davet kaydedilmez). Bu iki mail sır taşıdığı için Sent klasörüne kopyalanmaz.
+
 ### Magic link (uygulamaların kullanıcıları için)
 
 Uygulama kendi kullanıcısına şifresiz giriş linki yollatır; token üretimi, saklama, süre ve tek
@@ -112,8 +141,8 @@ kullanım servisin işidir:
 
 1. `POST /v1/magic-links { email, redirect_url }`. Servis 256 bitlik bir token üretir, sadece hash'ini
    saklar ve `redirect_url?token=...` linkini `no-reply@<uygulama alan adı>` adresinden (ya da `from`)
-   mailler. Varsayılan metin Türkçe (`language: "en"` İngilizce); `subject`/`text`/`html` ile kendi
-   şablonunu verebilirsin, linkin yeri `{{link}}`. Mail hiçbir klasöre kopyalanmaz.
+   `magic_link` şablonuyla mailler (`language: "en"` İngilizce); `subject`/`text`/`html` ile kendi
+   metnini verebilirsin, linkin yeri `{{link}}`. Mail hiçbir klasöre kopyalanmaz.
 2. Kullanıcı linke tıklar, uygulama token'ı alıp `POST /v1/magic-links/verify { token }` çağırır.
    Cevap `email` ve oluştururken verilen `metadata` olur; token tekrar kullanılamaz.
 
