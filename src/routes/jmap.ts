@@ -1,13 +1,15 @@
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import type { Db } from '../db/client.js'
+import { streamSSE } from 'hono/streaming'
+import type { Db, Listen } from '../db/client.js'
 import { type App, jmapUploads, type MailAccount } from '../db/schema.js'
 import { AccountAuthenticator } from '../jmap/auth.js'
 import { readBlob } from '../jmap/blobs.js'
 import { dispatch, parseRequest } from '../jmap/dispatch.js'
 import { RequestError } from '../jmap/errors.js'
 import { METHODS } from '../jmap/methods/index.js'
+import { allStates, PushHub } from '../jmap/push.js'
 import { sessionResource } from '../jmap/session.js'
 import { CORE, DEFAULT_LIMITS, type JmapLimits, MAIL, SUBMISSION } from '../jmap/types.js'
 import type { Logger } from '../lib/logger.js'
@@ -24,6 +26,8 @@ export interface JmapDeps {
   logger: Logger
   maxMessageBytes: number
   queue: OutboundQueue
+  /** Postgres LISTEN for push; without it EventSource only sends the initial state and pings. */
+  listen?: Listen
   limits?: JmapLimits
 }
 
@@ -45,6 +49,8 @@ function problem(c: Context, err: RequestError) {
   })
 }
 
+const MAX_PUSH_PER_ACCOUNT = 10
+
 const SAFE_INLINE = /^(image\/(png|jpeg|gif|webp)|text\/plain|application\/pdf)$/
 
 /**
@@ -54,6 +60,7 @@ const SAFE_INLINE = /^(image\/(png|jpeg|gif|webp)|text\/plain|application\/pdf)$
 export function jmapRoutes(deps: JmapDeps) {
   const limits = deps.limits ?? DEFAULT_LIMITS
   const auth = new AccountAuthenticator(deps.db)
+  const push = new PushHub(deps.listen, deps.logger)
   const app = new Hono<JmapEnv>()
 
   app.use(
@@ -163,6 +170,74 @@ export function jmapRoutes(deps: JmapDeps) {
       .values({ accountId: account.id, blobId, type, size: data.length })
       .onConflictDoNothing()
     return c.json({ accountId: account.id, blobId, type, size: data.length }, 201)
+  })
+
+  // Push (RFC 8620 section 7.3): `event: state` with a StateChange whenever a type changes.
+  app.get('/eventsource', async (c) => {
+    const account = c.get('account')
+    if (push.count(account.id) >= MAX_PUSH_PER_ACCOUNT) {
+      return c.json({ type: 'about:blank', status: 429, detail: 'Too many push connections' }, 429)
+    }
+    const typesParam = c.req.query('types') ?? '*'
+    const wanted = typesParam === '*' ? null : new Set(typesParam.split(',').map((s) => s.trim()))
+    const closeAfterState = c.req.query('closeafter') === 'state'
+    const pingParam = Number(c.req.query('ping') ?? 0)
+    const pingMs =
+      Number.isFinite(pingParam) && pingParam > 0
+        ? Math.min(Math.max(pingParam, 10), 300) * 1000
+        : 0
+
+    return streamSSE(c, async (stream) => {
+      let last: Record<string, string> = {}
+      let wake: (() => void) | null = null
+      let pending = true // send the current state right away
+      const unsubscribe = await push.subscribe(account.id, () => {
+        pending = true
+        wake?.()
+      })
+      stream.onAbort(() => wake?.())
+      try {
+        while (!stream.aborted && !stream.closed) {
+          if (pending) {
+            pending = false
+            const states = await allStates(deps.db, account.id)
+            const changed = Object.fromEntries(
+              Object.entries(states).filter(
+                ([type, state]) => last[type] !== state && (!wanted || wanted.has(type)),
+              ),
+            )
+            last = states
+            if (Object.keys(changed).length > 0) {
+              await stream.writeSSE({
+                event: 'state',
+                data: JSON.stringify({
+                  '@type': 'StateChange',
+                  changed: { [account.id]: changed },
+                }),
+              })
+              if (closeAfterState) break
+            }
+            continue
+          }
+          const timedOut = await new Promise<boolean>((resolve) => {
+            const timer = pingMs ? setTimeout(() => resolve(true), pingMs) : null
+            wake = () => {
+              if (timer) clearTimeout(timer)
+              resolve(false)
+            }
+          })
+          wake = null
+          if (timedOut) {
+            await stream.writeSSE({
+              event: 'ping',
+              data: JSON.stringify({ interval: pingMs / 1000 }),
+            })
+          }
+        }
+      } finally {
+        unsubscribe()
+      }
+    })
   })
 
   app.get('/download/:accountId/:blobId/:name', async (c) => {

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import type { Config } from './config.js'
-import type { Db } from './db/client.js'
+import type { Db, Listen } from './db/client.js'
 import { ApiError } from './lib/errors.js'
 import type { Logger } from './lib/logger.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
@@ -27,9 +27,11 @@ export interface AppDeps {
   config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'>
   logger: Logger
   blobs: BlobStore
+  /** Postgres LISTEN, for JMAP push. */
+  listen?: Listen
 }
 
-export function createApp({ db, config, logger, blobs }: AppDeps) {
+export function createApp({ db, config, logger, blobs, listen }: AppDeps) {
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN)
   const store = new MessageStore(db, blobs)
   const accounts = new AccountService(db, store)
@@ -73,7 +75,15 @@ export function createApp({ db, config, logger, blobs }: AppDeps) {
   app.get('/.well-known/jmap', (c) => c.redirect('/jmap/session', 301))
   app.route(
     '/jmap',
-    jmapRoutes({ db, store, blobs, logger, queue, maxMessageBytes: config.MAX_MESSAGE_BYTES }),
+    jmapRoutes({
+      db,
+      store,
+      blobs,
+      logger,
+      queue,
+      listen,
+      maxMessageBytes: config.MAX_MESSAGE_BYTES,
+    }),
   )
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Route not found' } }, 404))
