@@ -5,6 +5,7 @@ import { emailGet, emailQuery } from './email.js'
 import { emailImport, emailSet } from './email-set.js'
 import { mailboxGet, mailboxQuery } from './mailbox.js'
 import { mailboxSet } from './mailbox-set.js'
+import { searchSnippetGet } from './snippet.js'
 import {
   identityChanges,
   identityGet,
@@ -31,6 +32,7 @@ export const METHODS: Record<string, MethodDef> = {
   'Email/queryChanges': queryChangesUnsupported,
   'Email/set': emailSet,
   'Email/import': emailImport,
+  'SearchSnippet/get': searchSnippetGet,
   'Identity/get': identityGet,
   'Identity/changes': identityChanges,
   'Identity/set': identitySet,

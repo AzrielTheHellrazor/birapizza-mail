@@ -207,36 +207,59 @@ export const submissionChanges: MethodDef = {
   },
 }
 
+const MAX_FILTER_DEPTH = 10
+
+/** SQL for an EmailSubmission/query FilterCondition or FilterOperator (RFC 8620 5.5). */
+function submissionFilter(filter: unknown, depth: number): SQL {
+  if (typeof filter !== 'object' || filter === null || Array.isArray(filter)) {
+    throw invalidArguments('filter must be an object')
+  }
+  if (depth > MAX_FILTER_DEPTH) throw new MethodError('unsupportedFilter', 'Filter is too deep')
+  const f = filter as Record<string, unknown>
+  if ('operator' in f) {
+    const parts = f.conditions
+    if (!Array.isArray(parts) || parts.length === 0) {
+      throw invalidArguments('conditions must be a non-empty list')
+    }
+    const sqls = parts.map((p) => submissionFilter(p, depth + 1))
+    if (f.operator === 'AND') return sql`(${sql.join(sqls, sql` and `)})`
+    if (f.operator === 'OR') return sql`(${sql.join(sqls, sql` or `)})`
+    if (f.operator === 'NOT') return sql`not (${sql.join(sqls, sql` or `)})`
+    throw new MethodError('unsupportedFilter', `Unknown operator ${String(f.operator)}`)
+  }
+  const conds: SQL[] = []
+  const idsOf = (v: unknown, name: string) => {
+    if (!Array.isArray(v)) throw invalidArguments(`${name} must be a list`)
+    return v.map(String)
+  }
+  for (const [k, v] of Object.entries(f)) {
+    if (k === 'identityIds') conds.push(inArray(jmapSubmissions.identityId, idsOf(v, k)))
+    else if (k === 'emailIds' || k === 'threadIds') {
+      const ids = uuidsOnly(idsOf(v, k))
+      const col = k === 'emailIds' ? jmapSubmissions.emailId : jmapSubmissions.threadId
+      conds.push(ids.length ? inArray(col, ids) : sql`false`)
+    } else if (k === 'undoStatus') conds.push(v === 'final' ? sql`true` : sql`false`)
+    else if (k === 'before' || k === 'after') {
+      if (typeof v !== 'string' || Number.isNaN(Date.parse(v)))
+        throw invalidArguments(`${k} must be a UTCDate`)
+      const d = new Date(v).toISOString()
+      conds.push(
+        k === 'before'
+          ? sql`${jmapSubmissions.sendAt} < ${d}::timestamptz`
+          : sql`${jmapSubmissions.sendAt} >= ${d}::timestamptz`,
+      )
+    } else throw new MethodError('unsupportedFilter', `Unsupported filter property ${k}`)
+  }
+  return conds.length ? sql`(${sql.join(conds, sql` and `)})` : sql`true`
+}
+
 export const submissionQuery: MethodDef = {
   capability: SUBMISSION,
   async handler(args, ctx) {
     const accountId = accountOf(args, ctx)
-    const f = (args.filter ?? {}) as Record<string, unknown>
-    if (typeof f !== 'object' || Array.isArray(f) || 'operator' in f) {
-      throw new MethodError('unsupportedFilter', 'Only a single FilterCondition is supported')
-    }
     const conds: SQL[] = [eq(jmapSubmissions.accountId, accountId)]
-    const idsOf = (v: unknown, name: string) => {
-      if (!Array.isArray(v)) throw invalidArguments(`${name} must be a list`)
-      return v.map(String)
-    }
-    for (const [k, v] of Object.entries(f)) {
-      if (k === 'identityIds') conds.push(inArray(jmapSubmissions.identityId, idsOf(v, k)))
-      else if (k === 'emailIds' || k === 'threadIds') {
-        const ids = uuidsOnly(idsOf(v, k))
-        const col = k === 'emailIds' ? jmapSubmissions.emailId : jmapSubmissions.threadId
-        conds.push(ids.length ? inArray(col, ids) : sql`false`)
-      } else if (k === 'undoStatus') conds.push(v === 'final' ? sql`true` : sql`false`)
-      else if (k === 'before' || k === 'after') {
-        if (typeof v !== 'string' || Number.isNaN(Date.parse(v)))
-          throw invalidArguments(`${k} must be a UTCDate`)
-        const d = new Date(v).toISOString()
-        conds.push(
-          k === 'before'
-            ? sql`${jmapSubmissions.sendAt} < ${d}::timestamptz`
-            : sql`${jmapSubmissions.sendAt} >= ${d}::timestamptz`,
-        )
-      } else throw new MethodError('unsupportedFilter', `Unsupported filter property ${k}`)
+    if (args.filter !== undefined && args.filter !== null) {
+      conds.push(submissionFilter(args.filter, 0))
     }
     const sort = (args.sort ?? [{ property: 'sentAt', isAscending: false }]) as {
       property?: string
