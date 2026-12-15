@@ -80,7 +80,7 @@ export async function setupTestApp() {
     admin,
     reset: () =>
       db.execute(
-        sql`truncate table idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
+        sql`truncate table webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
       ),
     close,
   }
