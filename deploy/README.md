@@ -109,7 +109,7 @@ SNAP=/server/backups/biramail/snapshots/<time>
 docker compose stop app
 docker compose exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
 docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' < "$SNAP/db.dump"
-cp -a -n /server/backups/biramail/blobs/. "$(docker volume inspect -f '{{.Mountpoint}}' biramail_biramail-data)/blobs/"
+cp -a -n /server/backups/biramail/blobs/. "$(docker volume inspect -f '{{.Mountpoint}}' biramail-data)/blobs/"
 docker compose start app
 ```
 
