@@ -1,9 +1,24 @@
 name: CI
 
+# Runs on every PR and on pushes to dev. Pushes to main run this same
+# workflow through deploy.yml (workflow_call), so a broken main never deploys.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [dev]
+  workflow_call:
+    inputs:
+      skip-image:
+        description: Skip the Docker build check (the caller builds the image itself)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -32,3 +47,18 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  image:
+    # The deploy workflow builds and pushes the real image; here we only make
+    # sure the Dockerfile still builds, so a release PR can't break deploys.
+    if: ${{ !inputs.skip-image }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
