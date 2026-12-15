@@ -12,6 +12,7 @@ import { DeliveryWorker } from './outbound/worker.js'
 import { AccountService } from './services/accounts.js'
 import { MessageStore } from './services/messages.js'
 import { createInboundSmtp } from './smtp/inbound.js'
+import { RspamdClient } from './smtp/spam.js'
 import { FsBlobStore } from './store/blobs.js'
 import { WebhookDispatcher } from './webhooks/dispatcher.js'
 import { recordReceived } from './webhooks/events.js'
@@ -45,6 +46,9 @@ const smtp =
         store,
         logger,
         authChecks: config.SMTP_INBOUND_AUTH ? {} : undefined,
+        spam: config.RSPAMD_URL
+          ? new RspamdClient(config.RSPAMD_URL, config.RSPAMD_TIMEOUT_MS)
+          : undefined,
         ipLimits: {
           maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
           connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,

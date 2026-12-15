@@ -11,9 +11,11 @@ import {
   type AuthCheck,
   checkAuth,
   type DNSResolver,
+  dropHeaderFields,
   stripForgedAuthResults,
 } from './auth-check.js'
 import { IpLimiter, type IpLimitOptions } from './ip-limits.js'
+import { type SpamChecker, type SpamResult, spamHeaders, spamVerdict } from './spam.js'
 
 export interface InboundSmtpOptions {
   /** Name we announce in the banner and in Received headers, e.g. mx.mail.bira.pizza */
@@ -36,7 +38,13 @@ export interface InboundSmtpOptions {
   authChecks?: { resolver?: DNSResolver }
   /** Per client limits; unset means no limits beyond maxClients. */
   ipLimits?: IpLimitOptions
+  /** Spam scanner (Rspamd). If it is down, mail is accepted unscanned. */
+  spam?: SpamChecker
 }
+
+/** Scanner headers a sender could set to look clean; ours replace them. */
+const isSpamHeader = (name: string) =>
+  name === 'x-spam' || name.startsWith('x-spam-') || name.startsWith('x-rspamd-')
 
 /** An error carrying an SMTP reply code, as smtp-server expects. */
 function smtpError(code: number, message: string): Error {
@@ -57,7 +65,7 @@ function traceHeaders(
   session: SMTPServerSession,
   hostname: string,
   recipient: string,
-  authHeaders: string,
+  extraHeaders: string,
 ): string {
   const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : ''
   const helo = session.hostNameAppearsAs || 'unknown'
@@ -66,7 +74,7 @@ function traceHeaders(
   return (
     `Return-Path: <${from}>\r\n` +
     `Delivered-To: ${recipient}\r\n` +
-    authHeaders +
+    extraHeaders +
     `Received: from ${helo} (${session.clientHostname} [${session.remoteAddress}])\r\n` +
     `\tby ${hostname} (biramail) with ${proto} id ${session.id}\r\n` +
     `\tfor <${recipient}>; ${date}\r\n`
@@ -99,6 +107,25 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
     } catch (err) {
       // A broken check must not lose mail: deliver without our verdict and let the filter decide.
       opts.logger.warn('smtp auth check failed', { session: session.id, error: String(err) })
+      return null
+    }
+  }
+
+  async function scanMessage(raw: Buffer, session: SMTPServerSession): Promise<SpamResult | null> {
+    if (!opts.spam) return null
+    try {
+      return await opts.spam.check({
+        raw,
+        ip: session.remoteAddress,
+        helo: session.hostNameAppearsAs || '',
+        from: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
+        rcpt: session.envelope.rcptTo.map((r) => r.address),
+        queueId: session.id,
+        mta: opts.hostname,
+      })
+    } catch (err) {
+      // Fail open: a scanner outage must not bounce or delay legitimate mail.
+      opts.logger.warn('smtp spam scan failed', { session: session.id, error: String(err) })
       return null
     }
   }
@@ -160,7 +187,8 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (stream.sizeExceeded) {
             return callback(smtpError(552, '5.3.4 Message too big'))
           }
-          const raw = stripForgedAuthResults(received, opts.hostname)
+          let raw = stripForgedAuthResults(received, opts.hostname)
+          if (opts.spam) raw = dropHeaderFields(raw, isSpamHeader)
           const auth = await authenticateMessage(raw, session)
           const verdict = auth?.verdict ?? { action: 'accept' as const }
           if (auth) {
@@ -176,13 +204,27 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (verdict.action === 'reject') {
             return callback(smtpError(550, `5.7.1 Rejected by ${verdict.reason}`))
           }
-          const junk = verdict.action === 'junk'
+          const scan = await scanMessage(raw, session)
+          const spam = scan ? spamVerdict(scan) : { action: 'accept' as const }
+          if (scan) {
+            opts.logger.info('smtp spam scan', {
+              session: session.id,
+              remote_ip: session.remoteAddress,
+              score: scan.score,
+              action: scan.action,
+              symbols: scan.symbols.slice(0, 10).map((x) => x.name),
+            })
+          }
+          if (spam.action === 'reject') return callback(smtpError(550, spam.message))
+          if (spam.action === 'defer') return callback(smtpError(451, spam.message))
+          const junk = verdict.action === 'junk' || spam.action === 'junk'
+          const extraHeaders = (auth?.headers ?? '') + (scan ? spamHeaders(scan, junk) : '')
           for (const rcpt of session.envelope.rcptTo) {
             const found = await opts.accounts.findForDelivery(rcpt.address)
             if (!found || found === 'unknown-domain') continue // removed since RCPT
             const withTrace = Buffer.concat([
               Buffer.from(
-                traceHeaders(session, opts.hostname, found.account.address, auth?.headers ?? ''),
+                traceHeaders(session, opts.hostname, found.account.address, extraHeaders),
               ),
               raw,
             ])
