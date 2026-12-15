@@ -1,0 +1,168 @@
+import { execFileSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { PANEL_JS } from '../src/admin/assets.js'
+import { AdminSessions } from '../src/admin/session.js'
+import { outboundMessages, outboundRecipients, suppressions } from '../src/db/schema.js'
+import { ADMIN_TOKEN, setupTestApp } from './helpers.js'
+
+let t: Awaited<ReturnType<typeof setupTestApp>>
+beforeAll(async () => {
+  t = await setupTestApp()
+})
+beforeEach(() => t.reset())
+afterAll(() => t.close())
+
+const login = async (token: string, ip = '203.0.113.9') => {
+  const body = new URLSearchParams({ token })
+  return t.app.request('/admin/ui/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': ip },
+    body: body.toString(),
+  })
+}
+const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
+
+describe('admin panel', () => {
+  it('panel script is valid JavaScript', () => {
+    const file = join(tmpdir(), `panel-${process.pid}.js`)
+    writeFileSync(file, PANEL_JS)
+    execFileSync(process.execPath, ['--check', file])
+  })
+
+  it('redirects to login without a session and serves the login page with a CSP', async () => {
+    const res = await t.app.request('/admin/ui')
+    expect(res.status).toBe(302)
+    expect(res.headers.get('location')).toBe('/admin/ui/login')
+    const page = await t.app.request('/admin/ui/login')
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-security-policy')).toContain("script-src 'self'")
+    expect(await page.text()).toContain('name="token"')
+  })
+
+  it('logs in with the admin token and uses the cookie for API calls with the panel header', async () => {
+    const bad = await login('wrong-token')
+    expect(bad.status).toBe(401)
+    expect(bad.headers.get('set-cookie')).toBeNull()
+
+    const ok = await login(ADMIN_TOKEN)
+    expect(ok.status).toBe(302)
+    const setCookie = ok.headers.get('set-cookie') ?? ''
+    expect(setCookie).toMatch(/HttpOnly/i)
+    expect(setCookie).toMatch(/SameSite=Strict/i)
+    expect(setCookie).toMatch(/Path=\/admin/)
+    expect(setCookie).not.toContain(ADMIN_TOKEN)
+    const cookie = cookieOf(ok)
+
+    const page = await t.app.request('/admin/ui', { headers: { cookie } })
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain('/admin/ui/app.js')
+
+    // Cookie alone (a cross-site form or img) is not enough.
+    expect((await t.app.request('/admin/apps', { headers: { cookie } })).status).toBe(401)
+    const res = await t.app.request('/admin/apps', { headers: { cookie, 'x-biramail-ui': '1' } })
+    expect(res.status).toBe(200)
+
+    const out = await t.app.request('/admin/ui/logout', { method: 'POST', headers: { cookie } })
+    expect(out.headers.get('set-cookie')).toMatch(/Max-Age=0/)
+  })
+
+  it('rejects expired and forged sessions', () => {
+    const s = new AdminSessions(ADMIN_TOKEN)
+    const v = s.issue(Date.now() - 13 * 3600_000)
+    expect(s.verify(v)).toBe(false)
+    expect(s.verify(s.issue())).toBe(true)
+    expect(new AdminSessions('x'.repeat(40)).verify(s.issue())).toBe(false)
+    expect(s.verify('9999999999.forged')).toBe(false)
+    expect(s.verify(undefined)).toBe(false)
+  })
+
+  it('limits failed logins per IP', async () => {
+    for (let i = 0; i < 10; i++) expect((await login('nope', '198.51.100.7')).status).toBe(401)
+    expect((await login(ADMIN_TOKEN, '198.51.100.7')).status).toBe(429)
+    expect((await login(ADMIN_TOKEN, '198.51.100.8')).status).toBe(302)
+  })
+})
+
+describe('admin overview API', () => {
+  it('summarizes apps, accounts, queue and suppressions, and lists them across apps', async () => {
+    const { app, key } = await t.appWithKey('overview-app')
+    const acc = await t.request('POST', '/v1/accounts', {
+      token: key,
+      body: { local_part: 'alice', password: 'correct horse battery' },
+    })
+    expect(acc.status).toBe(201)
+    const [msg] = await t.db
+      .insert(outboundMessages)
+      .values({
+        appId: app.id,
+        mailFrom: 'alice@overview-app.mail.example.test',
+        blobId: 'x',
+        size: 10,
+        subject: 'Merhaba',
+      })
+      .returning()
+    if (!msg) throw new Error('insert failed')
+    await t.db.insert(outboundRecipients).values([
+      { messageId: msg.id, address: 'a@gmail.test', domain: 'gmail.test', status: 'queued' },
+      {
+        messageId: msg.id,
+        address: 'b@yahoo.test',
+        domain: 'yahoo.test',
+        status: 'bounced',
+        lastResponse: '550 no such user',
+      },
+    ])
+    await t.db
+      .insert(suppressions)
+      .values({ appId: app.id, address: 'b@yahoo.test', reason: 'hard_bounce' })
+
+    const o = await (await t.admin('GET', '/admin/overview')).json()
+    expect(o).toMatchObject({
+      apps: { total: 1, suspended: 0, sending_paused: 0 },
+      accounts: 1,
+      outbound_queued: 1,
+      outbound_24h: { queued: 1, bounced: 1 },
+      suppressions: 1,
+    })
+
+    const { accounts } = await (
+      await t.admin('GET', `/admin/accounts?app_id=${app.id}&q=ALI`)
+    ).json()
+    expect(accounts).toHaveLength(1)
+    expect(accounts[0]).toMatchObject({
+      address: 'alice@overview-app.mail.example.test',
+      app_slug: 'overview-app',
+      messages: 0,
+    })
+
+    const bounced = await (await t.admin('GET', '/admin/outbound?status=bounced')).json()
+    expect(bounced.outbound).toHaveLength(1)
+    expect(bounced.outbound[0]).toMatchObject({
+      to: 'b@yahoo.test',
+      subject: 'Merhaba',
+      last_response: '550 no such user',
+    })
+    expect(
+      (await (await t.admin('GET', '/admin/outbound?q=merhaba')).json()).outbound,
+    ).toHaveLength(2)
+    expect((await t.admin('GET', '/admin/outbound?status=nope')).status).toBe(400)
+
+    const s = await (await t.admin('GET', '/admin/suppressions')).json()
+    expect(s.suppressions[0]).toMatchObject({
+      address: 'b@yahoo.test',
+      reason: 'hard_bounce',
+      app_slug: 'overview-app',
+    })
+    expect((await t.admin('DELETE', `/admin/suppressions/${app.id}/B@yahoo.test`)).status).toBe(204)
+    expect((await t.admin('DELETE', `/admin/suppressions/${app.id}/b@yahoo.test`)).status).toBe(404)
+  })
+
+  it('requires admin auth', async () => {
+    expect((await t.request('GET', '/admin/overview')).status).toBe(401)
+    const { key } = await t.appWithKey('nokey')
+    expect((await t.request('GET', '/admin/accounts', { token: key })).status).toBe(401)
+  })
+})

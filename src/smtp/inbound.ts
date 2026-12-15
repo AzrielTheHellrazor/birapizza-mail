@@ -264,6 +264,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
             if (fwd?.forwarded && !found.account.forwardKeepCopy) {
               opts.logger.info('smtp forwarded only', {
                 session: session.id,
+                app_id: found.app.id,
                 account_id: found.account.id,
                 outbound_id: fwd.outboundId,
               })
@@ -276,7 +277,10 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
             opts.logger.info('smtp delivered', {
               session: session.id,
               remote_ip: session.remoteAddress,
+              app_id: found.app.id,
               account_id: found.account.id,
+              from: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
+              to: found.account.address,
               message_id: message.id,
               size: withTrace.length,
               junk,
