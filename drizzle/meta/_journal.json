@@ -43,6 +43,13 @@
       "when": 1797342647257,
       "tag": "0005_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797346852566,
+      "tag": "0006_jmap_changes",
+      "breakpoints": true
     }
   ]
 }

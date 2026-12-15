@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -382,3 +383,25 @@ export type WebhookDelivery = typeof webhookDeliveries.$inferSelect
 export type DkimKey = typeof dkimKeys.$inferSelect
 export type OutboundMessage = typeof outboundMessages.$inferSelect
 export type OutboundRecipient = typeof outboundRecipients.$inferSelect
+
+/**
+ * JMAP change log (RFC 8620 section 5.2). Rows are written by database triggers on mailboxes,
+ * messages and message_mailboxes, so every writer (MX, API, JMAP, Sent copies) is covered. The
+ * state of a type is the highest `modseq` of its rows for the account.
+ */
+export const jmapChanges = pgTable(
+  'jmap_changes',
+  {
+    modseq: bigint('modseq', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    accountId: uuid('account_id').notNull(),
+    /** `Mailbox`, `Email` or `Thread`. */
+    type: text('type').notNull(),
+    objectId: uuid('object_id').notNull(),
+    /** `created`, `updated` or `destroyed`. */
+    change: text('change').notNull(),
+    /** A mailbox change that only touched its message counts. */
+    countsOnly: boolean('counts_only').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('jmap_changes_account_type_modseq').on(t.accountId, t.type, t.modseq)],
+)
