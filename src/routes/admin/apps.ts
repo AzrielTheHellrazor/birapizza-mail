@@ -1,19 +1,28 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import type { Db } from '../../db/client.js'
 import { appSlugSchema } from '../../lib/slug.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
+import { dkimTxt, ensureDkimKey } from '../../outbound/dkim.js'
 import { type AppService, serializeApp, serializeKey } from '../../services/apps.js'
 import type { AppEnv } from '../../types.js'
 
 const nameSchema = z.string().trim().min(1).max(100)
 const CreateAppBody = z.object({ slug: appSlugSchema, name: nameSchema })
 const UpdateAppBody = z
-  .object({ name: nameSchema.optional(), status: z.enum(['active', 'suspended']).optional() })
-  .refine((b) => b.name !== undefined || b.status !== undefined, 'nothing to update')
+  .object({
+    name: nameSchema.optional(),
+    status: z.enum(['active', 'suspended']).optional(),
+    daily_send_limit: z.number().int().min(0).max(1_000_000).optional(),
+  })
+  .refine(
+    (b) => b.name !== undefined || b.status !== undefined || b.daily_send_limit !== undefined,
+    'nothing to update',
+  )
 const CreateKeyBody = z.object({ name: nameSchema })
 const IdParam = z.uuid()
 
-export function adminAppRoutes(apps: AppService) {
+export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
 
   return new Hono<AppEnv>()
@@ -25,7 +34,26 @@ export function adminAppRoutes(apps: AppService) {
     .get('/:id', async (c) => c.json({ app: serializeApp(await apps.get(id(c.req.param('id')))) }))
     .patch('/:id', async (c) => {
       const body = await parseBody(c, UpdateAppBody)
-      return c.json({ app: serializeApp(await apps.update(id(c.req.param('id')), body)) })
+      const app = await apps.update(id(c.req.param('id')), {
+        name: body.name,
+        status: body.status,
+        dailySendLimit: body.daily_send_limit,
+      })
+      return c.json({ app: serializeApp(app) })
+    })
+    .get('/:id/dns', async (c) => {
+      // DNS records the app's mail domain needs; creates its DKIM key on first use.
+      const app = await apps.get(id(c.req.param('id')))
+      const key = await ensureDkimKey(db, app)
+      const d = app.mailDomain
+      return c.json({
+        records: [
+          { type: 'MX', name: d, value: mxHost, priority: 10 },
+          { type: 'TXT', name: d, value: 'v=spf1 mx ~all' },
+          { type: 'TXT', name: `${key.selector}._domainkey.${d}`, value: dkimTxt(key) },
+          { type: 'TXT', name: `_dmarc.${d}`, value: `v=DMARC1; p=none; adkim=s; aspf=r` },
+        ],
+      })
     })
     .post('/:id/keys', async (c) => {
       const body = await parseBody(c, CreateKeyBody)
