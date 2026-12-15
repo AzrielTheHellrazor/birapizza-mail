@@ -2,7 +2,6 @@ import { and, count, eq, gte, inArray, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   type App,
-  emailEvents,
   type OutboundMessage,
   outboundMessages,
   outboundRecipients,
@@ -11,6 +10,7 @@ import {
 import { ApiError } from '../lib/errors.js'
 import type { BlobStore } from '../store/blobs.js'
 import { parseMessage } from '../store/parse.js'
+import { recordEmailEvents } from '../webhooks/events.js'
 import { ensureDkimKey, signMessage } from './dkim.js'
 
 export interface EnqueueInput {
@@ -119,7 +119,8 @@ export class OutboundQueue {
           ...(scheduledAt ? { nextAttemptAt: scheduledAt } : {}),
         })),
       )
-      await tx.insert(emailEvents).values(
+      await recordEmailEvents(
+        tx,
         recipients.map((recipient) => ({
           appId: app.id,
           messageId: message.id,

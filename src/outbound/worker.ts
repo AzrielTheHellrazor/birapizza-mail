@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
-  emailEvents,
   type OutboundMessage,
   type OutboundRecipient,
   outboundMessages,
@@ -12,6 +11,7 @@ import {
 import type { Logger } from '../lib/logger.js'
 import type { MessageStore } from '../services/messages.js'
 import type { BlobStore } from '../store/blobs.js'
+import { recordEmailEvents } from '../webhooks/events.js'
 import { type MxResolver, NoMxError } from './mx.js'
 import { type DeliveryAttempt, deliverToHost, type RecipientResult } from './smtp-client.js'
 
@@ -212,13 +212,15 @@ export class DeliveryWorker {
           ...(status === 'queued' ? { nextAttemptAt: new Date(now.getTime() + delay * 1000) } : {}),
         })
         .where(eq(outboundRecipients.id, r.id))
-      await tx.insert(emailEvents).values({
-        appId: message.appId,
-        messageId: message.id,
-        recipient: r.address,
-        type: status === 'queued' ? 'deferred' : status,
-        detail: response.slice(0, 1000),
-      })
+      await recordEmailEvents(tx, [
+        {
+          appId: message.appId,
+          messageId: message.id,
+          recipient: r.address,
+          type: status === 'queued' ? 'deferred' : status,
+          detail: response.slice(0, 1000),
+        },
+      ])
       if (bounced && (res.outcome === 'perm' ? isHardBounce(response) : false)) {
         await tx
           .insert(suppressions)

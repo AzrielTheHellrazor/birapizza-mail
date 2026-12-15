@@ -15,6 +15,7 @@ import {
 import { ApiError, notFound } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
+import { recordEmailEvents } from '../webhooks/events.js'
 import type { MessageStore } from './messages.js'
 
 export const MAX_RECIPIENTS = 50
@@ -389,7 +390,8 @@ export class EmailService {
         .set({ canceledAt: new Date() })
         .where(eq(outboundMessages.id, message.id))
       if (canceled.length > 0) {
-        await tx.insert(emailEvents).values(
+        await recordEmailEvents(
+          tx,
           canceled.map((r) => ({
             appId: app.id,
             messageId: message.id,
