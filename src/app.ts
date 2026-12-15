@@ -24,7 +24,8 @@ import type { AppEnv } from './types.js'
 
 export interface AppDeps {
   db: Db
-  config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'>
+  config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'> &
+    Partial<Pick<Config, 'FORWARD_MAX_TARGETS'>>
   logger: Logger
   blobs: BlobStore
   /** Postgres LISTEN, for JMAP push. */
@@ -66,7 +67,10 @@ export function createApp({ db, config, logger, blobs, listen }: AppDeps) {
 
   app.use('/v1/*', appAuth(apps))
   app.route('/v1/app', v1AppRoutes())
-  app.route('/v1/accounts', v1AccountRoutes(accounts))
+  app.route(
+    '/v1/accounts',
+    v1AccountRoutes(accounts, { maxForwardTargets: config.FORWARD_MAX_TARGETS }),
+  )
   app.route('/v1/accounts', v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES))
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
   app.route('/v1/webhooks', v1WebhookRoutes(new WebhookService(db)))
