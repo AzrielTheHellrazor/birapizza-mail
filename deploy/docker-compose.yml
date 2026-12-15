@@ -1,0 +1,60 @@
+# biramail production stack on the devserver.
+#
+# Lives at /server/services/biramail. The deploy workflow uploads this file and
+# sets BIRAMAIL_TAG in .env; secrets stay on the server in app.env and db.env.
+# It publishes NO host ports: HTTP goes through Traefik on the shared `proxy`
+# network, and Stalwart keeps 25/465/587/143/993/4190.
+
+name: biramail
+
+services:
+  app:
+    image: ghcr.io/batuyilmazer/birapizza-mail:${BIRAMAIL_TAG:?BIRAMAIL_TAG is not set}
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      PORT: "3000"
+      BLOB_DIR: /var/lib/biramail/blobs
+    volumes:
+      - biramail-data:/var/lib/biramail
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [default, proxy]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    mem_limit: 512m
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.biramail.rule: Host(`${BIRAMAIL_HOST:-api.mail.bira.pizza}`)
+      traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.biramail.tls.certresolver: letsencrypt
+      traefik.http.services.biramail.loadbalancer.server.port: "3000"
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: db.env
+    volumes:
+      - biramail-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+networks:
+  proxy:
+    external: true
+
+volumes:
+  biramail-data:
+    name: biramail-data
+  biramail-pg:
+    name: biramail-pg
