@@ -5,6 +5,7 @@ import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { createLogger } from './lib/logger.js'
+import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
 import { dnsMxResolver } from './outbound/mx.js'
 import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
 import { DeliveryWorker } from './outbound/worker.js'
@@ -43,10 +44,17 @@ const smtp =
         accounts: new AccountService(db, store),
         store,
         logger,
-        onDelivered: ({ accountId, messageId }) => {
+        onDelivered: ({ accountId, messageId, raw }) => {
           recordReceived(db, accountId, messageId).catch((err) =>
             logger.error('could not queue email.received', { error: String(err) }),
           )
+          // Complaint reports (ARF) addressed to any of our mailboxes update suppressions.
+          if (looksLikeArf(raw)) {
+            parseComplaint(raw)
+              .then((c) => (c ? handleComplaint(db, c) : null))
+              .then((r) => r && logger.info('complaint report', { ...r }))
+              .catch((err) => logger.error('complaint handling failed', { error: String(err) }))
+          }
         },
       })
     : null
