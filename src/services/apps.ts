@@ -42,7 +42,10 @@ export class AppService {
     return app
   }
 
-  async update(id: string, patch: { name?: string; status?: App['status'] }): Promise<App> {
+  async update(
+    id: string,
+    patch: { name?: string; status?: App['status']; dailySendLimit?: number },
+  ): Promise<App> {
     const [app] = await this.db.update(apps).set(patch).where(eq(apps.id, id)).returning()
     if (!app) throw notFound('App')
     return app
@@ -106,6 +109,7 @@ export function serializeApp(app: App) {
     name: app.name,
     mail_domain: app.mailDomain,
     status: app.status,
+    daily_send_limit: app.dailySendLimit,
     created_at: app.createdAt.toISOString(),
     updated_at: app.updatedAt.toISOString(),
   }

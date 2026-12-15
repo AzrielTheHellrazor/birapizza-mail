@@ -22,6 +22,13 @@
       "when": 1797340919381,
       "tag": "0002_message_store",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797341722616,
+      "tag": "0003_outbound",
+      "breakpoints": true
     }
   ]
 }

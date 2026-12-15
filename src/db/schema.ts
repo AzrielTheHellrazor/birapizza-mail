@@ -25,6 +25,8 @@ export const apps = pgTable('apps', {
   /** Primary mail domain, fixed at creation. */
   mailDomain: text('mail_domain').notNull().unique(),
   status: appStatus('status').notNull().default('active'),
+  /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
+  dailySendLimit: integer('daily_send_limit').notNull().default(200),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
@@ -176,3 +178,117 @@ export const messageMailboxes = pgTable(
 
 export type Mailbox = typeof mailboxes.$inferSelect
 export type Message = typeof messages.$inferSelect
+
+/** DKIM signing key of an app's mail domain. The newest active key signs. */
+export const dkimKeys = pgTable(
+  'dkim_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    domain: text('domain').notNull(),
+    selector: text('selector').notNull(),
+    /** PKCS#8 PEM. */
+    privateKey: text('private_key').notNull(),
+    /** Base64 SubjectPublicKeyInfo, as published in the `p=` tag. */
+    publicKey: text('public_key').notNull(),
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('dkim_keys_domain_selector_unique').on(t.domain, t.selector)],
+)
+
+/** A message accepted for outbound delivery. The signed raw bytes are in the blob store. */
+export const outboundMessages = pgTable(
+  'outbound_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** Sending account, when the message comes from a mailbox of the app. */
+    accountId: uuid('account_id').references(() => mailAccounts.id, { onDelete: 'set null' }),
+    /** SMTP MAIL FROM (return path). */
+    mailFrom: text('mail_from').notNull(),
+    blobId: text('blob_id').notNull(),
+    size: integer('size').notNull(),
+    messageIdHeader: text('message_id_header'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('outbound_messages_app_created_idx').on(t.appId, t.createdAt)],
+)
+
+export const recipientStatus = pgEnum('outbound_recipient_status', [
+  'queued',
+  'delivered',
+  'bounced',
+  'suppressed',
+])
+
+/** Delivery state per recipient (one SMTP transaction per message and destination domain). */
+export const outboundRecipients = pgTable(
+  'outbound_recipients',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => outboundMessages.id, { onDelete: 'cascade' }),
+    address: text('address').notNull(),
+    domain: text('domain').notNull(),
+    status: recipientStatus('status').notNull().default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Worker lease: rows are skipped while this is in the future. */
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    lastResponse: text('last_response'),
+    mxHost: text('mx_host'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('outbound_recipients_due_idx').on(t.nextAttemptAt).where(sql`${t.status} = 'queued'`),
+    index('outbound_recipients_message_idx').on(t.messageId),
+  ],
+)
+
+/** Addresses an app must not send to (hard bounces, complaints, manual). */
+export const suppressions = pgTable(
+  'suppressions',
+  {
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    address: text('address').notNull(),
+    reason: text('reason').notNull(),
+    detail: text('detail'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.appId, t.address] })],
+)
+
+/** Delivery events per recipient; the source for webhooks and status queries. */
+export const emailEvents = pgTable(
+  'email_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => outboundMessages.id, { onDelete: 'cascade' }),
+    recipient: text('recipient').notNull(),
+    /** queued | delivered | deferred | bounced | suppressed */
+    type: text('type').notNull(),
+    detail: text('detail'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('email_events_message_idx').on(t.messageId),
+    index('email_events_app_created_idx').on(t.appId, t.createdAt),
+  ],
+)
+
+export type DkimKey = typeof dkimKeys.$inferSelect
+export type OutboundMessage = typeof outboundMessages.$inferSelect
+export type OutboundRecipient = typeof outboundRecipients.$inferSelect

@@ -17,7 +17,7 @@ import type { AppEnv } from './types.js'
 
 export interface AppDeps {
   db: Db
-  config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES'>
+  config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'>
   logger: Logger
   blobs: BlobStore
 }
@@ -46,7 +46,10 @@ export function createApp({ db, config, logger, blobs }: AppDeps) {
   })
 
   app.use('/admin/*', adminAuth(config.ADMIN_TOKEN))
-  app.route('/admin/apps', adminAppRoutes(apps))
+  app.route(
+    '/admin/apps',
+    adminAppRoutes(apps, db, config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN),
+  )
 
   app.use('/v1/*', appAuth(apps))
   app.route('/v1/app', v1AppRoutes())

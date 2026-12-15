@@ -5,6 +5,8 @@ import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { createLogger } from './lib/logger.js'
+import { dnsMxResolver } from './outbound/mx.js'
+import { DeliveryWorker } from './outbound/worker.js'
 import { AccountService } from './services/accounts.js'
 import { MessageStore } from './services/messages.js'
 import { createInboundSmtp } from './smtp/inbound.js'
@@ -45,9 +47,24 @@ smtp?.listen(config.SMTP_INBOUND_PORT, () =>
   logger.info('smtp listening', { port: config.SMTP_INBOUND_PORT }),
 )
 
+const worker = config.OUTBOUND_ENABLED
+  ? new DeliveryWorker({
+      db,
+      blobs,
+      store,
+      logger,
+      resolveMx: dnsMxResolver,
+      helo: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      port: config.OUTBOUND_PORT,
+      concurrency: config.OUTBOUND_CONCURRENCY,
+    })
+  : null
+worker?.start()
+
 const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   smtp?.close(() => {})
+  void worker?.stop()
   server.close(() => {
     void close().finally(() => process.exit(0))
   })
