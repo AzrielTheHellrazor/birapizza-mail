@@ -234,7 +234,11 @@ export class DeliveryWorker {
           const who = provider === 'other' ? first.domain : provider
           void this.o.alerter?.send({
             title: `IP engellendi: ${who}`,
-            message: `${h.host} itibar nedeniyle reddetti: ${response}. ${who} için gönderim ${Math.round((this.o.throttle?.o.maxPauseMs ?? 0) / 3600_000)} saat bekletiliyor.`,
+            message: `${h.host} itibar nedeniyle reddetti: ${response}.${
+              this.o.throttle
+                ? ` ${who} için gönderim ${Math.round(this.o.throttle.o.maxPauseMs / 3600_000)} saat bekletiliyor.`
+                : ''
+            }`,
             priority: 'urgent',
             tags: ['no_entry'],
             key: `block:${who}`,
