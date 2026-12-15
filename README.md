@@ -318,6 +318,16 @@ SMTP oturumu açılır.
 
 Birden çok süreç güvenle çalışabilir: alıcılar `FOR UPDATE SKIP LOCKED` ve süreli kilitle alınır.
 
+### Mail istemcileri için gönderim (SMTP submission)
+
+Thunderbird, Apple Mail gibi istemciler hesabın adresi ve şifresiyle giriş yapıp mail gönderir:
+`SUBMISSION_PORT` (587, STARTTLS) ve `SUBMISSIONS_PORT` (465, doğrudan TLS). İkisi de varsayılan
+olarak kapalıdır ve `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` ister; şifreler yalnızca TLS üzerinden
+kabul edilir. Hesap yalnızca kendi adresiyle gönderebilir (MAIL FROM ve From başlığı). Eksik `Date` ve
+`Message-ID` eklenir, `Bcc` başlığı silinir, Received başlığında istemcinin IP'si yazmaz. Mail, gönderme
+API'si ile aynı kuyruğa girer: DKIM, limitler, spam taraması ve engel listesi aynen geçerlidir.
+Sent kopyasını istemci kendisi IMAP ile kaydeder. 10 hatalı şifreden sonra adres 15 dakika kilitlenir.
+
 ### Şikâyetler (FBL)
 
 Microsoft JMRP, Yahoo CFL gibi döngülerin gönderdiği ARF raporları (RFC 5965) iki yoldan işlenir:

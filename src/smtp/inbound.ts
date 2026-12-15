@@ -51,11 +51,11 @@ const isSpamHeader = (name: string) =>
   name === 'x-spam' || name.startsWith('x-spam-') || name.startsWith('x-rspamd-')
 
 /** An error carrying an SMTP reply code, as smtp-server expects. */
-function smtpError(code: number, message: string): Error {
+export function smtpError(code: number, message: string): Error {
   return Object.assign(new Error(message), { responseCode: code })
 }
 
-function readAll(stream: SMTPServerDataStream): Promise<Buffer> {
+export function readAll(stream: SMTPServerDataStream): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     stream.on('data', (c: Buffer) => chunks.push(c))

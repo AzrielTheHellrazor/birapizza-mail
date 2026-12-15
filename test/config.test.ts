@@ -10,6 +10,17 @@ describe('loadConfig', () => {
   it('rejects a short admin token', () => {
     expect(() => loadConfig({ ...base, ADMIN_TOKEN: 'short' })).toThrow(/ADMIN_TOKEN/)
   })
+  it('requires TLS files for submission ports', () => {
+    expect(() => loadConfig({ ...base, SUBMISSION_PORT: '587' })).toThrow(/only over TLS/)
+    expect(
+      loadConfig({
+        ...base,
+        SUBMISSIONS_PORT: '465',
+        SMTP_TLS_KEY_FILE: '/k.pem',
+        SMTP_TLS_CERT_FILE: '/c.pem',
+      }).SUBMISSIONS_PORT,
+    ).toBe(465)
+  })
   it('requires SMTP TLS key and cert together', () => {
     expect(() => loadConfig({ ...base, SMTP_TLS_KEY_FILE: '/k.pem' })).toThrow(/go together/)
   })

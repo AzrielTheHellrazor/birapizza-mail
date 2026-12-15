@@ -27,6 +27,7 @@ export function categoryOf(msg: string): LogCategory {
     case 'smtp':
       return 'smtp_in'
     case 'outbound':
+    case 'submission':
     case 'bounce':
     case 'blocklist':
     case 'guard':
