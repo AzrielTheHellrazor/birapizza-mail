@@ -93,6 +93,19 @@ export type WebhookEventType =
   | 'email.complained'
   | 'email.received'
 
+export interface Invite {
+  id: string
+  /** First four characters of the code. */
+  hint: string
+  note: string | null
+  local_part: string | null
+  max_uses: number
+  uses: number
+  expires_at: string | null
+  revoked_at: string | null
+  created_at: string
+}
+
 export interface Webhook {
   id: string
   url: string
@@ -266,6 +279,34 @@ export class BiraMail {
             : patch.forwarding && { to: patch.forwarding.to, keep_copy: patch.forwarding.keepCopy },
       }),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
+  }
+
+  readonly invites = {
+    /** The code is returned only here; store or send it right away. */
+    create: (
+      i: { note?: string; localPart?: string; maxUses?: number; expiresAt?: Date | string } = {},
+    ) =>
+      this.request<{ invite: Invite; code: string }>('POST', '/v1/invites', {
+        note: i.note,
+        local_part: i.localPart,
+        max_uses: i.maxUses,
+        expires_at: i.expiresAt instanceof Date ? i.expiresAt.toISOString() : i.expiresAt,
+      }),
+    list: () => this.request<{ invites: Invite[] }>('GET', '/v1/invites'),
+    get: (id: string) =>
+      this.request<{ invite: Invite }>('GET', `/v1/invites/${encodeURIComponent(id)}`),
+    revoke: (id: string) =>
+      this.request<{ invite: Invite }>('DELETE', `/v1/invites/${encodeURIComponent(id)}`),
+  }
+
+  /** Opens an account with an invite code (the endpoint itself needs no API key). */
+  signup(s: { code: string; localPart?: string; password: string; displayName?: string }) {
+    return this.request<{ account: Account }>('POST', '/v1/signup', {
+      code: s.code,
+      local_part: s.localPart,
+      password: s.password,
+      display_name: s.displayName,
+    })
   }
 
   readonly webhooks = {
