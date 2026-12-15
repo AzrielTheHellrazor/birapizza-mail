@@ -1,0 +1,51 @@
+import { sql } from 'drizzle-orm'
+import { createApp } from '../src/app.js'
+import { createDb } from '../src/db/client.js'
+import { runMigrations } from '../src/db/migrate.js'
+import { silentLogger } from '../src/lib/logger.js'
+
+/** Response whose JSON body is untyped, so tests can assert on it freely. */
+// biome-ignore lint/suspicious/noExplicitAny: test-only convenience
+export type TestResponse = Omit<Response, 'json'> & { json(): Promise<any> }
+
+export const ADMIN_TOKEN = 'test-admin-token-0123456789abcdefghij'
+
+const url =
+  process.env.TEST_DATABASE_URL ?? 'postgres://biramail:biramail@localhost:5432/biramail_test'
+
+/** Real PostgreSQL test harness: migrates once per file, truncates between tests. */
+export async function setupTestApp() {
+  const { db, close } = createDb(url, { max: 2 })
+  await runMigrations(db)
+  const app = createApp({
+    db,
+    config: { ADMIN_TOKEN, MAIL_BASE_DOMAIN: 'mail.example.test' },
+    logger: silentLogger,
+  })
+
+  const request = async (
+    method: string,
+    path: string,
+    opts: { token?: string; body?: unknown } = {},
+  ): Promise<TestResponse> => {
+    const headers: Record<string, string> = {}
+    if (opts.token) headers.authorization = `Bearer ${opts.token}`
+    if (opts.body !== undefined) headers['content-type'] = 'application/json'
+    return app.request(path, {
+      method,
+      headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    })
+  }
+  const admin = (method: string, path: string, body?: unknown) =>
+    request(method, path, { token: ADMIN_TOKEN, body })
+
+  return {
+    app,
+    db,
+    request,
+    admin,
+    reset: () => db.execute(sql`truncate table api_keys, apps cascade`),
+    close,
+  }
+}
