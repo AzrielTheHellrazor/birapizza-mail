@@ -59,7 +59,9 @@ async function setup(events = ['email.sent', 'email.delivered']) {
   return { ...a, webhook, secret: secret as string }
 }
 
-const dispatcher = (now = () => new Date()) =>
+// Rows get next_attempt_at = now() from Postgres (microseconds); a JS Date in the same millisecond
+// is slightly earlier, so tests run the dispatcher a second ahead.
+const dispatcher = (now = () => new Date(Date.now() + 1000)) =>
   new WebhookDispatcher({ db: t.db, logger: silentLogger, now })
 
 describe('/v1/webhooks', () => {
@@ -163,7 +165,7 @@ describe('event fan-out and delivery', () => {
     const { key } = await setup()
     await t.request('POST', '/v1/emails', { token: key, body: email })
     replyStatus = 500
-    const start = Date.now()
+    const start = Date.now() + 1000 // ahead of the row's next_attempt_at, see dispatcher()
     await dispatcher(() => new Date(start)).tick()
     let [d] = await t.db.select().from(webhookDeliveries)
     expect(d).toMatchObject({ status: 'pending', attempts: 1, lastStatusCode: 500 })
