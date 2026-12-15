@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { bodyParts, decodedText, numberParts, parseMime } from '../src/jmap/mime.js'
 import { setupTestApp } from './helpers.js'
+import { jmapAccount } from './jmap-helpers.js'
 
 let t: Awaited<ReturnType<typeof setupTestApp>>
 beforeAll(async () => {
@@ -12,8 +13,6 @@ beforeEach(async () => {
 afterAll(async () => {
   await t.close()
 })
-
-const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail']
 
 const MULTIPART = [
   'From: =?utf-8?q?Ay=C5=9Fe?= <ayse@example.com>',
@@ -54,36 +53,7 @@ function plain(subject: string, extra = '') {
   return `From: Veli <veli@example.com>\r\nTo: ali@shop.mail.example.test\r\nSubject: ${subject}\r\n${extra}\r\nMerhaba ${subject}\r\n`
 }
 
-async function setup(slug = 'shop', local = 'ali') {
-  const a = await t.appWithKey(slug)
-  const res = await t.request('POST', '/v1/accounts', {
-    token: a.key,
-    body: { local_part: local, password: 'correct horse battery' },
-  })
-  const { account } = await res.json()
-  const auth = `Basic ${Buffer.from(`${account.address}:correct horse battery`).toString('base64')}`
-  const deliver = async (raw: string) => {
-    const r = await t.request('POST', `/v1/accounts/${account.id}/messages`, {
-      token: a.key,
-      raw,
-    })
-    if (r.status !== 201) throw new Error(`deliver ${r.status} ${await r.text()}`)
-    return (await r.json()).message as { id: string }
-  }
-  const api = async (methodCalls: unknown[], using = USING) => {
-    const r = await t.request('POST', '/jmap/api', {
-      headers: { authorization: auth },
-      body: { using, methodCalls },
-    })
-    return { status: r.status, body: await r.json() }
-  }
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const { body } = await api([[name, { accountId: account.id, ...args }, 'c']])
-    // biome-ignore lint/suspicious/noExplicitAny: JMAP responses are checked by the assertions
-    return body.methodResponses[0] as [string, Record<string, any>, string]
-  }
-  return { ...a, account, auth, deliver, api, call }
-}
+const setup = (slug?: string, local?: string) => jmapAccount(t, slug, local)
 
 describe('MIME structure', () => {
   it('finds text, html and attachments and decodes charsets', () => {
