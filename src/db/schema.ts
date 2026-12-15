@@ -79,7 +79,8 @@ export const mailAccounts = pgTable(
       .defaultNow()
       .$onUpdate(() => sql`now()`),
   },
-  (t) => [unique('mail_accounts_app_local_part_unique').on(t.appId, t.localPart)],
+  // The address is unique; the same local part may exist on each of the app's domains.
+  (t) => [index('mail_accounts_app_id_idx').on(t.appId)],
 )
 
 export type App = typeof apps.$inferSelect
@@ -201,7 +202,8 @@ export const dkimKeys = pgTable(
     active: boolean('active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique('dkim_keys_domain_selector_unique').on(t.domain, t.selector)],
+  // Per app: a second app may claim a custom domain (it cannot verify it while another app holds it).
+  (t) => [unique('dkim_keys_app_domain_selector_unique').on(t.appId, t.domain, t.selector)],
 )
 
 /** A message accepted for outbound delivery. The signed raw bytes are in the blob store. */
@@ -514,3 +516,32 @@ export const magicLinks = pgTable(
 )
 
 export type MagicLink = typeof magicLinks.$inferSelect
+
+/**
+ * Extra mail domains of an app (its own domains, e.g. `bira.pizza`). The primary domain
+ * `<slug>.<MAIL_BASE_DOMAIN>` is not listed here. A domain only receives and sends mail once it is
+ * verified, and only one app can hold a verified domain.
+ */
+export const appDomains = pgTable(
+  'app_domains',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** Lowercase, no trailing dot. */
+    domain: text('domain').notNull(),
+    /** Published as TXT `_biramail.<domain>` = `biramail-verify=<token>`. */
+    verificationToken: text('verification_token').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('app_domains_app_domain_unique').on(t.appId, t.domain),
+    uniqueIndex('app_domains_verified_domain_unique')
+      .on(t.domain)
+      .where(sql`${t.verifiedAt} is not null`),
+  ],
+)
+
+export type AppDomain = typeof appDomains.$inferSelect
