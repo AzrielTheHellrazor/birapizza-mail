@@ -120,7 +120,12 @@ describe('SDK', () => {
       received.push({ body: String(init?.body), headers: new Headers(init?.headers) })
       return new Response('ok')
     }) as typeof fetch
-    await new WebhookDispatcher({ db: t.db, logger: silentLogger, fetch: capture }).tick()
+    await new WebhookDispatcher({
+      db: t.db,
+      logger: silentLogger,
+      fetch: capture,
+      now: () => new Date(Date.now() + 1000),
+    }).tick()
 
     const hit = received[0]
     if (!hit) throw new Error('no webhook')
