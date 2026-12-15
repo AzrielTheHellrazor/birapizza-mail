@@ -288,7 +288,10 @@ export class EmailService {
         throw err
       }
     }
-    await this.queue.assertWithinLimit(app, built.length)
+    await this.queue.assertWithinLimit(
+      app,
+      built.reduce((n, e) => n + new Set(e.recipients).size, 0),
+    )
     const out: OutboundMessage[] = []
     for (const email of built) out.push(await this.submit(app, email))
     return out

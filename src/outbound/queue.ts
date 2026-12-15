@@ -58,14 +58,17 @@ export class OutboundQueue {
     private readonly blobs: BlobStore,
   ) {}
 
-  /** Throws 429 unless the app may create `count` more messages within its 24 hour limit. */
+  /**
+   * Throws 429 unless the app may send to `count` more recipients within its 24 hour limit.
+   * Recipients count, not messages: one message to 500 people uses 500 of the limit.
+   */
   async assertWithinLimit(app: App, count = 1): Promise<void> {
     const sentToday = await this.countLast24h(app.id)
     if (sentToday + count > app.dailySendLimit) {
       throw new ApiError(
         429,
         'daily_limit_reached',
-        `This app may send ${app.dailySendLimit} messages per 24 hours`,
+        `This app may send to ${app.dailySendLimit} recipients per 24 hours`,
       )
     }
   }
@@ -77,7 +80,7 @@ export class OutboundQueue {
     const recipients = [...new Set(input.recipients.map((r) => r.trim().toLowerCase()))]
     if (recipients.length === 0) throw new ApiError(422, 'no_recipients', 'No recipients')
 
-    await this.assertWithinLimit(app)
+    await this.assertWithinLimit(app, recipients.length)
     const scheduledAt = input.scheduledAt ?? null
 
     const suppressed = new Set(
@@ -139,7 +142,8 @@ export class OutboundQueue {
   private async countLast24h(appId: string): Promise<number> {
     const [row] = await this.db
       .select({ n: count() })
-      .from(outboundMessages)
+      .from(outboundRecipients)
+      .innerJoin(outboundMessages, eq(outboundRecipients.messageId, outboundMessages.id))
       .where(
         and(
           eq(outboundMessages.appId, appId),

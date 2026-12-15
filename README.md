@@ -149,7 +149,8 @@ kullanım servisin işidir:
 - `Idempotency-Key` başlığı (1-256 karakter, 24 saat saklanır): aynı anahtar ve aynı gövdeyle tekrar
   gelen istek ilk yanıtı döndürür (`Idempotent-Replayed: true`), ikinci kez göndermez. Aynı anahtar başka
   gövdeyle `422`, ilk istek sürerken `409` alır. Başarısız istek anahtarı serbest bırakır.
-- Günlük gönderim limiti aşılırsa `429 daily_limit_reached`; batch'te limit tüm liste için baştan
+- Günlük gönderim limiti alıcı sayısıyla ölçülür (500 alıcılı tek mail 500 sayılır); aşılırsa
+  `429 daily_limit_reached`; batch'te limit tüm liste için baştan
   kontrol edilir ve liste ya tamamen kabul edilir ya hiç.
 - `last_event`: `queued`, `scheduled`, `delivered`, `deferred`, `bounced`, `suppressed`, `canceled`.
 
