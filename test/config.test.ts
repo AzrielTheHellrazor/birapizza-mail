@@ -12,6 +12,7 @@ describe('loadConfig', () => {
   })
   it('requires TLS files for submission ports', () => {
     expect(() => loadConfig({ ...base, SUBMISSION_PORT: '587' })).toThrow(/only over TLS/)
+    expect(() => loadConfig({ ...base, IMAPS_PORT: '993' })).toThrow(/IMAP_PORT\/IMAPS_PORT/)
     expect(
       loadConfig({
         ...base,

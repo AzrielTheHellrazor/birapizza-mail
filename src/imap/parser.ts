@@ -31,6 +31,14 @@ export class CommandReader {
 
   constructor(private readonly o: ReaderOptions) {}
 
+  /** Drops everything buffered (after STARTTLS: plaintext sent early must not run). */
+  reset() {
+    this.buf = Buffer.alloc(0)
+    this.segments = []
+    this.literal = null
+    this.skip = 0
+  }
+
   push(chunk: Buffer) {
     this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk
   }

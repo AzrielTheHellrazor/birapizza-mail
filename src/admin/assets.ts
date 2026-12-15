@@ -76,7 +76,7 @@ pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 export const PANEL_JS = `'use strict'
 const $main = document.getElementById('main')
 const LEVELS = ['info', 'warn', 'error']
-const CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'system']
+const CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'imap', 'system']
 const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled']
 let appsCache = null
 let liveTimer = null

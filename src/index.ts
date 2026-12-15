@@ -8,7 +8,10 @@ import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
+import { createImapServer } from './imap/server.js'
+import { ImapStore } from './imap/store.js'
 import { AccountAuthenticator } from './jmap/auth.js'
+import { PushHub } from './jmap/push.js'
 import { createLogger } from './lib/logger.js'
 import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
@@ -147,6 +150,36 @@ const submissionServers = (
     return server
   })
 
+// IMAP for mail clients (143 STARTTLS, 993 implicit TLS).
+const imapStore = new ImapStore(db, store)
+const imapPush = new PushHub(listen, logger)
+const imapServers = (
+  [
+    [config.IMAP_PORT, false],
+    [config.IMAPS_PORT, true],
+  ] as const
+)
+  .filter(([port]) => port > 0)
+  .map(([port, secure]) => {
+    const server = createImapServer({
+      hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      store: imapStore,
+      authenticator: submissionAuth,
+      push: imapPush,
+      logger,
+      tls: submissionTls,
+      secure,
+      maxMessageBytes: config.MAX_MESSAGE_BYTES,
+      ipLimits: {
+        maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
+        connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
+      },
+    })
+    server.on('error', (err) => logger.error('imap server error', { error: String(err) }))
+    server.listen(port, () => logger.info('imap listening', { port, secure }))
+    return server
+  })
+
 const worker = config.OUTBOUND_ENABLED
   ? new DeliveryWorker({
       db,
@@ -204,6 +237,7 @@ const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   smtp?.close(() => {})
   for (const s of submissionServers) s.close(() => {})
+  for (const s of imapServers) s.close(() => {})
   void worker?.stop()
   guard.stop()
   blocklists?.stop()
