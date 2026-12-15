@@ -15,6 +15,7 @@ import {
 import { ApiError, notFound } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
+import type { UnsubscribeTokens } from '../unsubscribe/token.js'
 import { recordEmailEvents } from '../webhooks/events.js'
 import { assertOwnAddress, domainOf } from './domains.js'
 import type { MessageStore } from './messages.js'
@@ -71,6 +72,11 @@ const baseEmail = {
     )
     .max(50)
     .optional(),
+  /**
+   * Adds one-click List-Unsubscribe headers (RFC 8058) for newsletter-style mail. Needs exactly
+   * one recipient, since the link names who unsubscribes.
+   */
+  unsubscribe: z.boolean().optional(),
 }
 
 const needsBody = (e: { html?: string; text?: string }) =>
@@ -160,6 +166,7 @@ export class EmailService {
     private readonly store: MessageStore,
     private readonly logger: Logger,
     private readonly now: () => Date = () => new Date(),
+    private readonly unsubscribe?: { tokens: UnsubscribeTokens; baseUrl: string },
   ) {}
 
   /** Validates and composes one message. Throws 422 on semantic errors. */
@@ -186,6 +193,22 @@ export class EmailService {
       }
     }
 
+    const headers: Record<string, string> = { ...input.headers }
+    if (input.unsubscribe) {
+      const lower = Object.keys(headers).map((h) => h.toLowerCase())
+      if (lower.includes('list-unsubscribe') || lower.includes('list-unsubscribe-post')) {
+        throw invalid('unsubscribe', 'Use either unsubscribe or your own List-Unsubscribe headers')
+      }
+      const only = recipients[0]
+      if (recipients.length !== 1 || !only) {
+        throw invalid('unsubscribe', 'unsubscribe needs exactly one recipient per message')
+      }
+      if (!this.unsubscribe) throw invalid('unsubscribe', 'Unsubscribe links are not configured')
+      const url = `${this.unsubscribe.baseUrl.replace(/\/+$/, '')}/unsubscribe/${this.unsubscribe.tokens.create(app.id, only)}`
+      headers['List-Unsubscribe'] = `<${url}>`
+      headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click'
+    }
+
     let scheduledAt: Date | null = null
     if (scheduling && input.scheduled_at) {
       scheduledAt = new Date(input.scheduled_at)
@@ -205,7 +228,7 @@ export class EmailService {
       subject: input.subject,
       text: input.text,
       html: input.html,
-      headers: input.headers,
+      headers,
       messageId: `<${randomUUID()}@${domainOf(sender.address)}>`,
       date: scheduledAt ?? this.now(),
       attachments: input.attachments?.map((a) => ({
