@@ -1,0 +1,1 @@
+ALTER TABLE "apps" ADD COLUMN "base_domain_access" boolean DEFAULT false NOT NULL;

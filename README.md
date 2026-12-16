@@ -10,7 +10,7 @@ Bu dosya API başvurusudur. Eski masaüstü uygulaması belgeleri [deprecated/](
 ## Kavramlar
 
 - **App (kiracı):** Mail servisini kullanan her uygulama. Her app'in değişmez bir `slug`'ı ve
-  `<slug>.mail.bira.pizza` mail domaini vardır.
+  `<slug>.bira.pizza` mail domaini vardır.
 - **API anahtarı:** Bir app'e bağlıdır ve yalnızca o app'in kaynaklarını görür. Biçim:
   `bm_<8 karakter>_<40 karakter>`. Düz anahtar yalnızca oluşturulurken bir kez döner; veritabanında
   yalnızca SHA-256 özeti tutulur.
@@ -73,7 +73,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 
 Askıya alınmış (`suspended`) bir app'in anahtarları `403` alır.
 
-Hesap adresi `<local_part>@<slug>.mail.bira.pizza` olur. `local_part` küçük harfe çevrilir; a-z, 0-9,
+Hesap adresi `<local_part>@<slug>.bira.pizza` olur. `local_part` küçük harfe çevrilir; a-z, 0-9,
 `.`, `_`, `-` içerebilir (`+` alt adresleme için ayrılmış). `postmaster`, `abuse`, `hostmaster`,
 `mailer-daemon` ayrılmıştır. Şifreler scrypt ile hashlenir, en az 12 karakterdir.
 
@@ -83,7 +83,7 @@ yakındır: bir mail birden çok klasörde olabilir, `keywords` (`$seen`, `$flag
 
 ### Özel alan adları
 
-Her app'in birincil alan adı `<slug>.mail.bira.pizza`'dır. App kendi alan adını da ekleyebilir:
+Her app'in birincil alan adı `<slug>.bira.pizza`'dır. App kendi alan adını da ekleyebilir:
 
 1. `POST /v1/domains { "domain": "ornek.com" }` yayınlanacak kayıtları döner: doğrulama TXT'si
    (`_biramail.ornek.com` = `biramail-verify=<token>`), MX, SPF, alan adına özel DKIM anahtarı ve DMARC.
@@ -93,8 +93,27 @@ Her app'in birincil alan adı `<slug>.mail.bira.pizza`'dır. App kendi alan adı
    mail kabul edilir ve o adresten gönderilen mail alan adının kendi DKIM anahtarıyla imzalanır.
 
 Aynı yerel kısım app'in her alan adında ayrı hesap olabilir (`ali@ornek.com` ve
-`ali@shop.mail.bira.pizza`). Bir alan adını birden çok app ekleyebilir ama yalnızca biri doğrulayabilir;
-`mail.bira.pizza` altındaki adlar eklenemez. App başına en fazla 20 alan adı.
+`ali@shop.bira.pizza`). Bir alan adını birden çok app ekleyebilir ama yalnızca biri doğrulayabilir;
+`bira.pizza` altındaki adlar eklenemez (servis dağıtır). App başına en fazla 20 alan adı.
+
+### Ana alan adı (`MAIL_BASE_DOMAIN`, `BASE_DOMAIN_APP`)
+
+Her app `<slug>.<MAIL_BASE_DOMAIN>` alır (`MAIL_BASE_DOMAIN=bira.pizza` ile `shop.bira.pizza`).
+`BASE_DOMAIN_APP` ile seçilen app (örn. `bira`) ana alan adını doğrudan kullanır (`batu@bira.pizza`).
+Yönetici başka bir app'e `PATCH /admin/apps/:id { "base_domain_access": true }` (panelde
+"@bira.pizza adreslerine izin ver") ile izin verirse o app de `POST /v1/accounts { local_part,
+"domain": "bira.pizza" }` ile `@bira.pizza` hesabı açabilir ve bu adreslerden gönderebilir. Adresler
+tektir, aynı ad iki app'te açılamaz. İzin kaldırılırsa o hesaplara mail teslim edilmez.
+
+Ana alan adı ve bütün `<slug>.<MAIL_BASE_DOMAIN>` alan adları ana alan adının DKIM anahtarıyla
+(`d=bira.pizza`) imzalanır; DMARC'ın gevşek hizalaması bunu kabul eder. Bu yüzden yeni bir app için
+DNS kaydı gerekmez, bir kerelik joker kayıtlar yeter: `*.bira.pizza MX 10 mail.bira.pizza` ve
+`*.bira.pizza TXT "v=spf1 mx ~all"` (`GET /admin/apps/:id/dns` içinde `wildcard`). Joker kayıtlar
+yalnızca kendi kaydı olmayan adlara uygulanır; `webmail` gibi mevcut adlar slug olarak saklıdır.
+
+`MAIL_BASE_DOMAIN` ya da `BASE_DOMAIN_APP` değişirse servis açılışta app'leri yeni alan adlarına,
+eski birincil alan adındaki hesapları da yeni adreslerine taşır; eski ad için takma ad kalmaz. Yeni
+adresi başka bir hesap kullanıyorsa o hesap yerinde kalır ve loglanır.
 
 ### Davet kodları
 
@@ -115,7 +134,7 @@ kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak s
 
 ```json
 {
-  "from": "no-reply@shop.mail.bira.pizza",
+  "from": "no-reply@shop.bira.pizza",
   "to": "ayse@example.com",
   "template": { "name": "verification_code", "variables": { "code": "482913", "expires_in_minutes": 10 }, "language": "tr" }
 }
@@ -160,9 +179,9 @@ kullanım servisin işidir:
 
 ```json
 {
-  "from": "Shop <hello@shop.mail.bira.pizza>",
+  "from": "Shop <hello@shop.bira.pizza>",
   "to": ["ayse@example.com"],
-  "cc": [], "bcc": [], "reply_to": "destek@shop.mail.bira.pizza",
+  "cc": [], "bcc": [], "reply_to": "destek@shop.bira.pizza",
   "subject": "Siparişiniz",
   "html": "<p>Merhaba</p>", "text": "Merhaba",
   "headers": { "X-Order": "42" },

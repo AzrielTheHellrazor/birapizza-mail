@@ -12,6 +12,7 @@ import { createImapServer } from './imap/server.js'
 import { ImapStore } from './imap/store.js'
 import { AccountAuthenticator } from './jmap/auth.js'
 import { PushHub } from './jmap/push.js'
+import { setBaseDomain } from './lib/base-domain.js'
 import { createLogger } from './lib/logger.js'
 import { TlsFiles } from './lib/tls-files.js'
 import { LogSink, teeLogger } from './logs/sink.js'
@@ -23,6 +24,7 @@ import { OutboundQueue } from './outbound/queue.js'
 import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
 import { DeliveryWorker } from './outbound/worker.js'
 import { AccountService } from './services/accounts.js'
+import { AppService } from './services/apps.js'
 import { MessageStore } from './services/messages.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
@@ -37,12 +39,16 @@ const { db, listen, close } = createDb(config.DATABASE_URL)
 const blobs = new FsBlobStore(config.BLOB_DIR)
 
 await runMigrations(db)
+setBaseDomain(config.MAIL_BASE_DOMAIN)
 
 const logSink = config.LOG_STORE
   ? new LogSink(db, { retentionDays: config.LOG_RETENTION_DAYS, fallback: stdoutLogger })
   : undefined
 logSink?.start()
 const logger = logSink ? teeLogger(stdoutLogger, logSink) : stdoutLogger
+
+// Follow MAIL_BASE_DOMAIN / BASE_DOMAIN_APP changes: move apps and their accounts.
+await new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP).reconcileDomains(logger)
 
 const alerter = new OpsAlerter(
   logger,
