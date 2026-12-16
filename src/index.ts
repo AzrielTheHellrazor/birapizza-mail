@@ -90,7 +90,7 @@ const smtp =
         hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
         maxMessageBytes: config.MAX_MESSAGE_BYTES,
         tls: tlsFiles?.material,
-        accounts: new AccountService(db, store),
+        accounts: new AccountService(db, store, { operatorMailbox: config.OPERATOR_MAILBOX }),
         store,
         logger,
         authChecks: config.SMTP_INBOUND_AUTH ? {} : undefined,

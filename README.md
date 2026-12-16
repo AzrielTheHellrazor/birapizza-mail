@@ -254,6 +254,11 @@ mail kabul eder. Yalnızca aktif app'lerin var olan hesaplarına gelen mail alı
 `Delivered-To` ve `Received` başlıkları eklenerek alıcının Inbox'ına yazılır. Bu dinleyicide AUTH
 yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır. Aynı anahtar/sertifika çifti submission ve IMAP için de kullanılır; servis dosyaları saatte bir kontrol eder ve yenilenen sertifikayı yeniden başlatmadan yükler (bozuk dosyada eskisiyle devam eder).
 
+**Yönetici adresleri (`OPERATOR_MAILBOX`):** `postmaster`, `abuse`, `hostmaster` ve `mailer-daemon`
+(RFC 2142) her domain için saklıdır, bu adlarla hesap açılamaz. `OPERATOR_MAILBOX` bir yerel hesaba
+ayarlanırsa (örn. `batu@bira.pizza`) servisin sunduğu bütün domainlerdeki bu adreslere gelen mail o hesaba
+teslim edilir. Ayarlı değilse ya da hesap yoksa bu adresler bilinmeyen kullanıcı gibi `550 5.1.1` alır.
+
 **Doğrulama (`SMTP_INBOUND_AUTH`, varsayılan açık):** her mail için SPF, DKIM, ARC ve DMARC kontrol
 edilir (mailauth) ve sonuç `Authentication-Results` ile `Received-SPF` başlıkları olarak eklenir. Gönderenin
 sahte olarak eklediği, bizim host adımızı taşıyan `Authentication-Results` başlıkları silinir. DMARC `fail`
