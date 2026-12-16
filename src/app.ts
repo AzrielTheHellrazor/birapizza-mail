@@ -15,6 +15,7 @@ import { adminAppRoutes } from './routes/admin/apps.js'
 import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { adminLogRoutes } from './routes/admin/logs.js'
 import { adminOverviewRoutes } from './routes/admin/overview.js'
+import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
@@ -36,6 +37,7 @@ import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
 import { MagicLinkService } from './services/magic-links.js'
 import { MessageStore } from './services/messages.js'
+import { SetupService } from './services/setup.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
 import type { AppEnv } from './types.js'
@@ -64,9 +66,10 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   const unsubscribeTokens = new UnsubscribeTokens(
     createHmac('sha256', config.ADMIN_TOKEN).update('unsubscribe').digest('hex'),
   )
+  const publicApiUrl = config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`
   const emails = new EmailService(db, queue, store, logger, undefined, {
     tokens: unsubscribeTokens,
-    baseUrl: config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`,
+    baseUrl: publicApiUrl,
   })
   const invites = new InviteService(db, accounts, { emails, queue })
   const app = new Hono<AppEnv>()
@@ -95,15 +98,23 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
     maxForwardTargets: config.FORWARD_MAX_TARGETS,
   })
   const messageRoutes = v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES)
-  const domainRoutes = v1DomainRoutes(
-    new DomainService(db, {
-      mailBaseDomain: config.MAIL_BASE_DOMAIN,
-      mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
-      resolver,
-    }),
-  )
-  const webhookRoutes = v1WebhookRoutes(new WebhookService(db))
-  const addressRoutes = v1AddressRoutes(new BaseAddressService(db))
+  const domains = new DomainService(db, {
+    mailBaseDomain: config.MAIL_BASE_DOMAIN,
+    mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+    resolver,
+  })
+  const webhookService = new WebhookService(db)
+  const baseAddresses = new BaseAddressService(db)
+  const domainRoutes = v1DomainRoutes(domains)
+  const webhookRoutes = v1WebhookRoutes(webhookService)
+  const addressRoutes = v1AddressRoutes(baseAddresses)
+  const setup = new SetupService({
+    apps,
+    domains,
+    addresses: baseAddresses,
+    webhooks: webhookService,
+    apiUrl: publicApiUrl,
+  })
 
   // The panel's pages and login are public; everything else under /admin needs the token
   // or a panel session.
@@ -127,6 +138,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
 
+  app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin', adminOverviewRoutes(db))

@@ -80,6 +80,7 @@ export class AppService {
     features?: Partial<AppFeatures>
     maxAccounts?: number | null
     dailySendLimit?: number
+    baseDomainAccess?: boolean
   }): Promise<App> {
     try {
       const [app] = await this.db
@@ -90,6 +91,7 @@ export class AppService {
           mailDomain: this.primaryDomainFor(input.slug),
           features: input.features ? stripUndefined(input.features) : {},
           maxAccounts: input.maxAccounts ?? null,
+          baseDomainAccess: input.baseDomainAccess ?? false,
           ...(input.dailySendLimit !== undefined ? { dailySendLimit: input.dailySendLimit } : {}),
         })
         .returning()
@@ -133,6 +135,17 @@ export class AppService {
     const [app] = await this.db.update(apps).set(set).where(eq(apps.id, id)).returning()
     if (!app) throw notFound('App')
     return app
+  }
+
+  /** Whether a new app could take this slug (format is checked by the caller). */
+  async slugAvailable(slug: string): Promise<boolean> {
+    const [row] = await this.db.select({ id: apps.id }).from(apps).where(eq(apps.slug, slug))
+    return !row
+  }
+
+  /** Deletes an app that has no accounts (used to undo a failed setup). */
+  async deleteEmpty(id: string): Promise<void> {
+    await this.db.delete(apps).where(eq(apps.id, id))
   }
 
   /** Stops outbound sending: queued mail waits, new mail is refused with 403. */

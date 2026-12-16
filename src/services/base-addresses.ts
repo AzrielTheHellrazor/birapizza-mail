@@ -39,9 +39,9 @@ export class BaseAddressService {
     return base
   }
 
-  /** Whether `<local>@<base>` is free for `app` (or already the app's own). */
+  /** Whether `<local>@<base>` is free for `app` (or already the app's own); null = a new app. */
   async availability(
-    app: App,
+    app: App | null,
     localPart: string,
   ): Promise<{ address: string; available: boolean; held_by_you: boolean }> {
     const base = this.base()
@@ -55,7 +55,8 @@ export class BaseAddressService {
       .from(mailAccounts)
       .where(eq(mailAccounts.address, address))
     const owner = held?.appId ?? account?.appId
-    return { address, available: !owner || owner === app.id, held_by_you: owner === app.id }
+    const mine = owner !== undefined && owner === app?.id
+    return { address, available: !owner || mine, held_by_you: mine }
   }
 
   async claim(app: App, localPart: string): Promise<BaseAddress> {
