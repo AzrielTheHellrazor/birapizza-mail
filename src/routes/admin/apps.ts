@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Db } from '../../db/client.js'
+import type { App } from '../../db/schema.js'
 import { baseDomain } from '../../lib/base-domain.js'
 import { featurePatchSchema } from '../../lib/features.js'
 import { appSlugSchema } from '../../lib/slug.js'
@@ -32,6 +33,39 @@ const UpdateAppBody = z
 const CreateKeyBody = z.object({ name: nameSchema })
 const PauseBody = z.object({ reason: z.string().trim().min(1).max(500).optional() })
 const IdParam = z.uuid()
+
+/**
+ * DNS records the app's mail domain needs; creates its DKIM key on first use.
+ * `<slug>.<base>` apps are signed with the base key (d=<base>) and inherit the base domain's
+ * DMARC; a wildcard MX + SPF on `*.<base>` covers every such app at once.
+ */
+export async function appDnsRecords(db: Db, app: App, mxHost: string) {
+  const d = app.mailDomain
+  const key = await signingKey(db, app, d)
+  const base = baseDomain()
+  const records = [
+    { type: 'MX', name: d, value: mxHost, priority: 10 },
+    { type: 'TXT', name: d, value: 'v=spf1 mx ~all' },
+    { type: 'TXT', name: `${key.selector}._domainkey.${key.domain}`, value: dkimTxt(key) },
+  ]
+  if (key.domain === d) {
+    records.push({
+      type: 'TXT',
+      name: `_dmarc.${d}`,
+      value: 'v=DMARC1; p=none; adkim=s; aspf=r',
+    })
+  }
+  return {
+    records,
+    wildcard:
+      base && d !== base && d.endsWith(`.${base}`)
+        ? [
+            { type: 'MX', name: `*.${base}`, value: mxHost, priority: 10 },
+            { type: 'TXT', name: `*.${base}`, value: 'v=spf1 mx ~all' },
+          ]
+        : [],
+  }
+}
 
 export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
@@ -74,37 +108,9 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
       const app = await apps.resumeSending(id(c.req.param('id')))
       return c.json({ app: serializeApp(app) })
     })
-    .get('/:id/dns', async (c) => {
-      // DNS records the app's mail domain needs; creates its DKIM key on first use.
-      // `<slug>.<base>` apps are signed with the base key (d=<base>) and inherit the base
-      // domain's DMARC; a wildcard MX + SPF on `*.<base>` covers every such app at once.
-      const app = await apps.get(id(c.req.param('id')))
-      const d = app.mailDomain
-      const key = await signingKey(db, app, d)
-      const base = baseDomain()
-      const records = [
-        { type: 'MX', name: d, value: mxHost, priority: 10 },
-        { type: 'TXT', name: d, value: 'v=spf1 mx ~all' },
-        { type: 'TXT', name: `${key.selector}._domainkey.${key.domain}`, value: dkimTxt(key) },
-      ]
-      if (key.domain === d) {
-        records.push({
-          type: 'TXT',
-          name: `_dmarc.${d}`,
-          value: 'v=DMARC1; p=none; adkim=s; aspf=r',
-        })
-      }
-      return c.json({
-        records,
-        wildcard:
-          base && d !== base && d.endsWith(`.${base}`)
-            ? [
-                { type: 'MX', name: `*.${base}`, value: mxHost, priority: 10 },
-                { type: 'TXT', name: `*.${base}`, value: 'v=spf1 mx ~all' },
-              ]
-            : [],
-      })
-    })
+    .get('/:id/dns', async (c) =>
+      c.json(await appDnsRecords(db, await apps.get(id(c.req.param('id'))), mxHost)),
+    )
     .post('/:id/keys', async (c) => {
       const body = await parseBody(c, CreateKeyBody)
       const { key, record } = await apps.createKey(id(c.req.param('id')), body.name)

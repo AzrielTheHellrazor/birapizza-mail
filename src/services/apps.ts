@@ -81,6 +81,7 @@ export class AppService {
     maxAccounts?: number | null
     dailySendLimit?: number
     baseDomainAccess?: boolean
+    ownerPassId?: string | null
   }): Promise<App> {
     try {
       const [app] = await this.db
@@ -92,6 +93,7 @@ export class AppService {
           features: input.features ? stripUndefined(input.features) : {},
           maxAccounts: input.maxAccounts ?? null,
           baseDomainAccess: input.baseDomainAccess ?? false,
+          ownerPassId: input.ownerPassId ?? null,
           ...(input.dailySendLimit !== undefined ? { dailySendLimit: input.dailySendLimit } : {}),
         })
         .returning()
@@ -234,6 +236,8 @@ export function serializeApp(app: App) {
     status: app.status,
     daily_send_limit: app.dailySendLimit,
     max_accounts: app.maxAccounts,
+    owner_pass_id: app.ownerPassId,
+    suspended_by_pass: app.suspendedByPass,
     features: appFeatures(app),
     base_domain_access: app.baseDomainAccess,
     base_domain: baseDomain() ?? null,

@@ -30,6 +30,8 @@ export async function setupTestApp(opts: { resolver?: DomainResolver; logger?: L
       MAIL_BASE_DOMAIN: 'mail.example.test',
       MAX_MESSAGE_BYTES: 64 * 1024,
       SMTP_HOSTNAME: 'mx.example.test',
+      // Owns the base domain and mails the console's login links.
+      BASE_DOMAIN_APP: 'bira',
     },
     blobs,
     listen,
@@ -83,7 +85,7 @@ export async function setupTestApp(opts: { resolver?: DomainResolver; logger?: L
     admin,
     reset: () =>
       db.execute(
-        sql`truncate table log_events, jmap_changes, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps cascade`,
+        sql`truncate table log_events, jmap_changes, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps, passes cascade`,
       ),
     close,
   }

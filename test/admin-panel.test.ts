@@ -17,7 +17,7 @@ afterAll(() => t.close())
 
 const login = async (token: string, ip = '203.0.113.9') => {
   const body = new URLSearchParams({ token })
-  return t.app.request('/admin/ui/login', {
+  return t.app.request('/console/login/admin', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': ip },
     body: body.toString(),
@@ -33,10 +33,13 @@ describe('admin panel', () => {
   })
 
   it('redirects to login without a session and serves the login page with a CSP', async () => {
-    const res = await t.app.request('/admin/ui')
+    const old = await t.app.request('/admin/ui')
+    expect(old.status).toBe(301)
+    expect(old.headers.get('location')).toBe('/console')
+    const res = await t.app.request('/console')
     expect(res.status).toBe(302)
-    expect(res.headers.get('location')).toBe('/admin/ui/login')
-    const page = await t.app.request('/admin/ui/login')
+    expect(res.headers.get('location')).toBe('/console/login')
+    const page = await t.app.request('/console/login')
     expect(page.status).toBe(200)
     expect(page.headers.get('content-security-policy')).toContain("script-src 'self'")
     expect(await page.text()).toContain('name="token"')
@@ -52,20 +55,23 @@ describe('admin panel', () => {
     const setCookie = ok.headers.get('set-cookie') ?? ''
     expect(setCookie).toMatch(/HttpOnly/i)
     expect(setCookie).toMatch(/SameSite=Strict/i)
-    expect(setCookie).toMatch(/Path=\/admin/)
+    expect(setCookie).toMatch(/Path=\/;/)
     expect(setCookie).not.toContain(ADMIN_TOKEN)
     const cookie = cookieOf(ok)
 
-    const page = await t.app.request('/admin/ui', { headers: { cookie } })
+    const page = await t.app.request('/console', { headers: { cookie } })
     expect(page.status).toBe(200)
-    expect(await page.text()).toContain('/admin/ui/app.js')
+    expect(await page.text()).toContain('/console/app.js')
+    expect(await (await t.app.request('/console/whoami', { headers: { cookie } })).json()).toEqual({
+      role: 'admin',
+    })
 
     // Cookie alone (a cross-site form or img) is not enough.
     expect((await t.app.request('/admin/apps', { headers: { cookie } })).status).toBe(401)
     const res = await t.app.request('/admin/apps', { headers: { cookie, 'x-biramail-ui': '1' } })
     expect(res.status).toBe(200)
 
-    const out = await t.app.request('/admin/ui/logout', { method: 'POST', headers: { cookie } })
+    const out = await t.app.request('/console/logout', { method: 'POST', headers: { cookie } })
     expect(out.headers.get('set-cookie')).toMatch(/Max-Age=0/)
   })
 
