@@ -605,3 +605,23 @@ export const logEvents = pgTable(
 )
 
 export type LogEvent = typeof logEvents.$inferSelect
+
+/**
+ * A send address an app holds on the shared base domain (`<local_part>@<MAIL_BASE_DOMAIN>`,
+ * e.g. `noreply@bira.pizza`). Apps with `base_domain_access` must hold an address (or have an
+ * account there) to send from it, so two apps cannot use the same base domain address.
+ */
+export const baseAddresses = pgTable(
+  'base_addresses',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    localPart: text('local_part').notNull().unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('base_addresses_app_id_idx').on(t.appId)],
+)
+
+export type BaseAddress = typeof baseAddresses.$inferSelect

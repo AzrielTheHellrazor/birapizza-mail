@@ -19,6 +19,7 @@ import { adminUiRoutes } from './routes/admin/ui.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
+import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
@@ -29,6 +30,7 @@ import { v1TemplateRoutes } from './routes/v1/templates.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
+import { BaseAddressService } from './services/base-addresses.js'
 import { type DomainResolver, DomainService } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
@@ -101,6 +103,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
     }),
   )
   const webhookRoutes = v1WebhookRoutes(new WebhookService(db))
+  const addressRoutes = v1AddressRoutes(new BaseAddressService(db))
 
   // The panel's pages and login are public; everything else under /admin needs the token
   // or a panel session.
@@ -122,6 +125,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/admin/apps/:appId/v1/accounts', messageRoutes)
   app.route('/admin/apps/:appId/v1/domains', domainRoutes)
   app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
+  app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
 
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
@@ -142,6 +146,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(new MagicLinkService(db, emails, queue)))
   app.route('/v1/webhooks', webhookRoutes)
+  app.route('/v1/addresses', addressRoutes)
 
   const jmap = jmapRoutes({
     db,

@@ -1,7 +1,14 @@
 import { resolveMx as dnsResolveMx, resolveTxt as dnsResolveTxt } from 'node:dns/promises'
 import { and, asc, count, eq, isNotNull, like } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type App, type AppDomain, appDomains, apps, mailAccounts } from '../db/schema.js'
+import {
+  type App,
+  type AppDomain,
+  appDomains,
+  apps,
+  baseAddresses,
+  mailAccounts,
+} from '../db/schema.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
@@ -47,15 +54,45 @@ export async function sendingDomains(db: Db, app: App): Promise<string[]> {
   return [...new Set([app.mailDomain, ...extra, ...rows.map((r) => r.domain)])]
 }
 
-/** Throws 422 unless `address` is on one of the app's usable domains. */
+/** True when the app holds `<local>@<base>`: as a base address or as one of its accounts. */
+export async function holdsBaseAddress(db: Db, app: App, address: string): Promise<boolean> {
+  const at = address.lastIndexOf('@')
+  const local = address.slice(0, at).toLowerCase()
+  const [held] = await db
+    .select({ id: baseAddresses.id })
+    .from(baseAddresses)
+    .where(and(eq(baseAddresses.appId, app.id), eq(baseAddresses.localPart, local)))
+  if (held) return true
+  const [account] = await db
+    .select({ id: mailAccounts.id })
+    .from(mailAccounts)
+    .where(and(eq(mailAccounts.appId, app.id), eq(mailAccounts.address, address.toLowerCase())))
+  return Boolean(account)
+}
+
+/**
+ * Throws 422 unless `address` is on one of the app's usable domains. On the shared base domain
+ * an app other than its owner may only use the addresses it holds (`base_addresses` or its
+ * accounts); `domainOnly` skips that check when only the domain matters (opening an account).
+ */
 export async function assertOwnAddress(
   db: Db,
   app: App,
   address: string,
   path = 'from',
+  opts: { domainOnly?: boolean } = {},
 ): Promise<void> {
   const domain = domainOf(address)
-  if (domain === app.mailDomain || mayUseBaseDomain(app, domain)) return
+  if (domain === app.mailDomain) return
+  if (mayUseBaseDomain(app, domain)) {
+    if (opts.domainOnly || (await holdsBaseAddress(db, app, address))) return
+    throw new ApiError(
+      422,
+      'invalid_sender',
+      `${address} is not an address of this app; claim it first (POST /v1/addresses)`,
+      [{ path, message: `${address} is not an address of this app` }],
+    )
+  }
   const [row] = await db
     .select({ id: appDomains.id })
     .from(appDomains)
