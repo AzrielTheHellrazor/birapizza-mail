@@ -438,8 +438,13 @@ const showSecret = (label, value, boxId) => {
 }
 
 async function appSections(id, a) {
+  // Sections of disabled features are left out: their routes answer 403.
+  const on = (f) => a.features[f] !== false
+  const empty = (k) => Promise.resolve({ [k]: [] })
   const [{ accounts }, { domains }, { webhooks }] = await Promise.all([
-    appApi(id, 'GET', '/accounts?limit=200'), appApi(id, 'GET', '/domains'), appApi(id, 'GET', '/webhooks'),
+    on('mailboxes') ? appApi(id, 'GET', '/accounts?limit=200') : empty('accounts'),
+    on('custom_domains') ? appApi(id, 'GET', '/domains') : empty('domains'),
+    on('webhooks') ? appApi(id, 'GET', '/webhooks') : empty('webhooks'),
   ])
   const reload = () => pageApp(id)
 
@@ -510,7 +515,11 @@ async function appSections(id, a) {
           h('button', { class: 'danger', onclick: async () => { if (!confirm(w.url + ' silinsin mi?')) return; await appApi(id, 'DELETE', '/webhooks/' + w.id); reload() } }, 'Sil')))))
       : h('p', { class: 'muted' }, 'Webhook yok.'),
   ]
-  return [...accountsSection, ...domainsSection, ...webhooksSection]
+  return [
+    ...(on('mailboxes') ? accountsSection : []),
+    ...(on('custom_domains') ? domainsSection : []),
+    ...(on('webhooks') ? webhooksSection : []),
+  ]
 }
 
 async function pageDomain(appId, domainId) {
