@@ -252,7 +252,7 @@ mail kabul eder. Yalnızca aktif app'lerin var olan hesaplarına gelen mail alı
 (`ali+haber@...`) `ali@...` hesabına gider. Bilinmeyen kullanıcı `550 5.1.1`, başka domain
 `550 5.7.1` (relay yok), askıdaki app `550 5.2.1`, büyük mail `552` alır. Mail, `Return-Path`,
 `Delivered-To` ve `Received` başlıkları eklenerek alıcının Inbox'ına yazılır. Bu dinleyicide AUTH
-yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır.
+yoktur; `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` verilirse STARTTLS açılır. Aynı anahtar/sertifika çifti submission ve IMAP için de kullanılır; servis dosyaları saatte bir kontrol eder ve yenilenen sertifikayı yeniden başlatmadan yükler (bozuk dosyada eskisiyle devam eder).
 
 **Doğrulama (`SMTP_INBOUND_AUTH`, varsayılan açık):** her mail için SPF, DKIM, ARC ve DMARC kontrol
 edilir (mailauth) ve sonuç `Authentication-Results` ile `Received-SPF` başlıkları olarak eklenir. Gönderenin
@@ -317,6 +317,16 @@ SMTP oturumu açılır.
   anahtarı ilk çağrıda üretilir.
 
 Birden çok süreç güvenle çalışabilir: alıcılar `FOR UPDATE SKIP LOCKED` ve süreli kilitle alınır.
+
+### Mail istemcileri için gönderim (SMTP submission)
+
+Thunderbird, Apple Mail gibi istemciler hesabın adresi ve şifresiyle giriş yapıp mail gönderir:
+`SUBMISSION_PORT` (587, STARTTLS) ve `SUBMISSIONS_PORT` (465, doğrudan TLS). İkisi de varsayılan
+olarak kapalıdır ve `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` ister; şifreler yalnızca TLS üzerinden
+kabul edilir. Hesap yalnızca kendi adresiyle gönderebilir (MAIL FROM ve From başlığı). Eksik `Date` ve
+`Message-ID` eklenir, `Bcc` başlığı silinir, Received başlığında istemcinin IP'si yazmaz. Mail, gönderme
+API'si ile aynı kuyruğa girer: DKIM, limitler, spam taraması ve engel listesi aynen geçerlidir.
+Sent kopyasını istemci kendisi IMAP ile kaydeder. 10 hatalı şifreden sonra adres 15 dakika kilitlenir.
 
 ### Şikâyetler (FBL)
 
@@ -383,6 +393,23 @@ ekler. Token imzalıdır, tablo tutulmaz.
 
 Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
 bu servisin veritabanında tutulur.
+
+## IMAP (mail istemcileri)
+
+Thunderbird, Apple Mail, iOS Mail gibi istemciler hesabın adresi ve şifresiyle bağlanır: `IMAP_PORT`
+(143, STARTTLS) ve `IMAPS_PORT` (993, doğrudan TLS). İkisi de varsayılan olarak kapalıdır ve
+`SMTP_TLS_*` ister; şifre TLS olmadan kabul edilmez. Gönderim için SMTP submission (587/465) kullanılır.
+
+Desteklenenler: IMAP4rev1, LITERAL+, SASL-IR, AUTH=PLAIN, IDLE (anlık bildirim, JMAP push ile aynı
+kaynak), UIDPLUS, MOVE, NAMESPACE, ID, UNSELECT, CHILDREN, SPECIAL-USE. Klasör ayırıcı `/`.
+
+- Klasörler JMAP mailbox'larıyla aynıdır; özel klasörler (Sent, Drafts, Junk, Trash, Archive)
+  SPECIAL-USE ile işaretlenir ve silinemez.
+- UID'leri veritabanı trigger'ı verir, böylece MX'ten, API'den ya da JMAP'ten gelen her mesaj numara alır.
+- Bayraklar JMAP keyword'leridir (`\Seen` = `$seen` vb.). Bir mesaj birden çok klasörde olabilir ve
+  bayrakları ortaktır. COPY, mesajı hedef klasöre de ekler; hedefte zaten varsa yeni bir kopya oluşturur.
+- EXPUNGE, mesajı yalnızca o klasörden çıkarır; hiçbir klasörde kalmayan mesaj silinir.
+- SEARCH: bayraklar, tarih, boyut, adres, konu, başlık, gövde/metin, UID, NOT/OR.
 
 ## Admin paneli ve loglar
 

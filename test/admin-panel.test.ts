@@ -166,3 +166,71 @@ describe('admin overview API', () => {
     expect((await t.request('GET', '/admin/accounts', { token: key })).status).toBe(401)
   })
 })
+
+describe('admin acting as an app', () => {
+  it('manages accounts, mail and webhooks of any app through /admin/apps/:id/v1', async () => {
+    const shop = await t.appWithKey('shop')
+    const other = await t.appWithKey('other')
+    const base = `/admin/apps/${shop.app.id}/v1`
+
+    const created = await t.admin('POST', `${base}/accounts`, { local_part: 'ali' })
+    expect(created.status).toBe(201)
+    const { account, password } = await created.json()
+    expect(account.address).toBe('ali@shop.mail.example.test')
+    expect(password).toMatch(/^\w{24}$/)
+
+    const patched = await t.admin('PATCH', `${base}/accounts/${account.id}`, {
+      display_name: 'Ali',
+      forwarding: { to: ['ali@example.org'], keep_copy: true },
+    })
+    expect((await patched.json()).account.display_name).toBe('Ali')
+
+    const delivered = await t.request('POST', `/v1/accounts/${account.id}/messages`, {
+      token: shop.key,
+      raw: 'From: veli@example.com\r\nTo: ali@shop.mail.example.test\r\nSubject: Selam\r\n\r\nNasılsın\r\n',
+    })
+    const { message } = await delivered.json()
+    const shown = await (
+      await t.admin('GET', `${base}/accounts/${account.id}/messages/${message.id}`)
+    ).json()
+    expect(shown.message.subject).toBe('Selam')
+    expect(shown.message.text).toContain('Nasılsın')
+
+    const hook = await t.admin('POST', `${base}/webhooks`, {
+      url: 'https://example.org/hook',
+      events: ['email.received'],
+    })
+    expect(hook.status).toBe(201)
+    const { webhook } = await hook.json()
+    const deliveries = await t.admin('GET', `${base}/webhooks/${webhook.id}/deliveries`)
+    expect(deliveries.status).toBe(200)
+
+    // Still tenant-scoped: the other app's path does not see shop's account.
+    const cross = await t.admin('GET', `/admin/apps/${other.app.id}/v1/accounts/${account.id}`)
+    expect(cross.status).toBe(404)
+    // The app's own API key is no admin credential.
+    const withKey = await t.request('GET', `${base}/accounts`, { token: shop.key })
+    expect(withKey.status).toBe(401)
+    const unknown = await t.admin(
+      'GET',
+      '/admin/apps/00000000-0000-4000-8000-000000000000/v1/accounts',
+    )
+    expect(unknown.status).toBe(404)
+
+    const del = await t.admin('DELETE', `${base}/accounts/${account.id}`)
+    expect(del.status).toBe(204)
+  })
+
+  it('works with a panel session cookie', async () => {
+    const shop = await t.appWithKey('shop')
+    const cookie = cookieOf(await login(ADMIN_TOKEN))
+    const res = await t.app.request(`/admin/apps/${shop.app.id}/v1/accounts`, {
+      headers: { cookie, 'x-biramail-ui': '1' },
+    })
+    expect(res.status).toBe(200)
+    const noHeader = await t.app.request(`/admin/apps/${shop.app.id}/v1/accounts`, {
+      headers: { cookie },
+    })
+    expect(noHeader.status).toBe(401)
+  })
+})

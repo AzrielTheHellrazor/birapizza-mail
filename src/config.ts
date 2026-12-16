@@ -108,6 +108,14 @@ const ConfigSchema = z.object({
     .transform((v) => v === 'true'),
   /** Delete stored log events after this many days (0 keeps them). */
   LOG_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(30),
+  /** Message submission with STARTTLS (587 in production). 0 disables it. Needs SMTP_TLS_*. */
+  SUBMISSION_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  /** Message submission with implicit TLS (465 in production). 0 disables it. Needs SMTP_TLS_*. */
+  SUBMISSIONS_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  /** IMAP with STARTTLS (143 in production). 0 disables it. Needs SMTP_TLS_*. */
+  IMAP_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  /** IMAP with implicit TLS (993 in production). 0 disables it. Needs SMTP_TLS_*. */
+  IMAPS_PORT: z.coerce.number().int().min(0).max(65535).default(0),
 })
 
 export type Config = z.infer<typeof ConfigSchema>
@@ -122,6 +130,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (Boolean(cfg.SMTP_TLS_KEY_FILE) !== Boolean(cfg.SMTP_TLS_CERT_FILE)) {
     throw new Error(
       'Invalid configuration:\n  SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE go together',
+    )
+  }
+  if ((cfg.SUBMISSION_PORT > 0 || cfg.SUBMISSIONS_PORT > 0) && !cfg.SMTP_TLS_KEY_FILE) {
+    throw new Error(
+      'Invalid configuration:\n  SUBMISSION_PORT/SUBMISSIONS_PORT need SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE (passwords only over TLS)',
+    )
+  }
+  if ((cfg.IMAP_PORT > 0 || cfg.IMAPS_PORT > 0) && !cfg.SMTP_TLS_KEY_FILE) {
+    throw new Error(
+      'Invalid configuration:\n  IMAP_PORT/IMAPS_PORT need SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE (passwords only over TLS)',
     )
   }
   if (Boolean(cfg.NTFY_URL) !== Boolean(cfg.NTFY_TOPIC)) {

@@ -5,7 +5,15 @@ import type { Logger } from '../lib/logger.js'
 
 export type LogLevel = 'info' | 'warn' | 'error'
 export const LOG_LEVELS: readonly LogLevel[] = ['info', 'warn', 'error']
-export const LOG_CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'system'] as const
+export const LOG_CATEGORIES = [
+  'http',
+  'smtp_in',
+  'outbound',
+  'webhook',
+  'jmap',
+  'imap',
+  'system',
+] as const
 export type LogCategory = (typeof LOG_CATEGORIES)[number]
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -27,6 +35,7 @@ export function categoryOf(msg: string): LogCategory {
     case 'smtp':
       return 'smtp_in'
     case 'outbound':
+    case 'submission':
     case 'bounce':
     case 'blocklist':
     case 'guard':
@@ -35,6 +44,8 @@ export function categoryOf(msg: string): LogCategory {
       return 'webhook'
     case 'jmap':
       return 'jmap'
+    case 'imap':
+      return 'imap'
     default:
       return 'system'
   }

@@ -118,6 +118,12 @@ export const mailboxes = pgTable(
     role: text('role'),
     parentId: uuid('parent_id'),
     sortOrder: integer('sort_order').notNull().default(0),
+    /** IMAP UIDVALIDITY; changes only if UIDs of the mailbox are ever reassigned. */
+    uidValidity: integer('uid_validity')
+      .notNull()
+      .default(sql`(extract(epoch from now()))::integer`),
+    /** IMAP UIDNEXT: the UID the next message added to this mailbox gets (database trigger). */
+    uidNext: integer('uid_next').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -186,8 +192,14 @@ export const messageMailboxes = pgTable(
     mailboxId: uuid('mailbox_id')
       .notNull()
       .references(() => mailboxes.id, { onDelete: 'cascade' }),
+    /** IMAP UID within the mailbox. Always set by a database trigger from `uid_next`. */
+    uid: integer('uid').notNull().default(0),
   },
-  (t) => [primaryKey({ columns: [t.messageId, t.mailboxId] }), index().on(t.mailboxId)],
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.mailboxId] }),
+    index().on(t.mailboxId),
+    uniqueIndex('message_mailboxes_mailbox_uid_unique').on(t.mailboxId, t.uid),
+  ],
 )
 
 export type Mailbox = typeof mailboxes.$inferSelect

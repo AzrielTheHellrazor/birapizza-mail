@@ -31,6 +31,12 @@ export class AccountAuthenticator {
   async authenticate(header: string | undefined): Promise<AuthResult> {
     const creds = parseBasic(header)
     if (!creds) return { ok: false, reason: 'invalid' }
+    return this.verify(creds.username, creds.password)
+  }
+
+  /** Checks an address and password (also used by SMTP submission and IMAP). */
+  async verify(username: string, password: string): Promise<AuthResult> {
+    const creds = { username, password }
     const address = creds.username.trim().toLowerCase()
     const t = this.now()
     const recent = (this.failures.get(address) ?? []).filter((x) => t - x < FAILURE_WINDOW_MS)

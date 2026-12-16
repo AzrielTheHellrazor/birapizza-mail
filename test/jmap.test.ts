@@ -111,9 +111,23 @@ describe('JMAP session and auth', () => {
     expect(body.accounts[s.account.id].isPersonal).toBe(true)
     expect(body.capabilities['urn:ietf:params:jmap:core'].maxCallsInRequest).toBe(32)
 
-    const wk = await t.request('GET', '/.well-known/jmap')
-    expect(wk.status).toBe(301)
-    expect(wk.headers.get('location')).toBe('/jmap/session')
+    // Answered directly (no redirect), so browsers can call it cross-origin.
+    const wk = await t.request('GET', '/.well-known/jmap', {
+      headers: { authorization: s.auth, origin: 'https://webmail.example.test' },
+    })
+    expect(wk.status).toBe(200)
+    expect(wk.headers.get('access-control-allow-origin')).toBe('*')
+    expect((await wk.json()).username).toBe('ali@shop.mail.example.test')
+    const preflight = await t.request('OPTIONS', '/.well-known/jmap', {
+      headers: {
+        origin: 'https://webmail.example.test',
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'authorization',
+      },
+    })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-headers')).toMatch(/Authorization/)
+    expect((await t.request('GET', '/.well-known/jmap')).status).toBe(401)
   })
 
   it('locks an address after repeated wrong passwords', async () => {
@@ -353,5 +367,37 @@ describe('JMAP mail', () => {
     expect((await ids({ anchor: reply.id, anchorOffset: 1 })).ids).toEqual([first.id])
     const [name, err] = await s.call('Email/query', { filter: { header: ['X-Foo'] } })
     expect([name, err.type]).toEqual(['error', 'unsupportedFilter'])
+  })
+})
+
+describe('SearchSnippet/get', () => {
+  it('highlights search words in subject and preview, escaping HTML', async () => {
+    const s = await setup()
+    const a = await s.deliver(plain('Fatura <ekim>'))
+    const b = await s.deliver(plain('Toplantı notları'))
+    const [name, res] = await s.call('SearchSnippet/get', {
+      filter: { operator: 'AND', conditions: [{ text: 'fatura' }, { inMailbox: 'x' }] },
+      emailIds: [a.id, b.id, 'missing-id'],
+    })
+    expect(name).toBe('SearchSnippet/get')
+    expect(res.notFound).toEqual(['missing-id'])
+    expect(res.list).toEqual([
+      {
+        emailId: a.id,
+        subject: '<mark>Fatura</mark> &lt;ekim&gt;',
+        preview: 'Merhaba <mark>Fatura</mark> &lt;ekim&gt;',
+      },
+      { emailId: b.id, subject: null, preview: null },
+    ])
+  })
+
+  it('does not highlight words under NOT', async () => {
+    const s = await setup()
+    const a = await s.deliver(plain('Fatura'))
+    const [, res] = await s.call('SearchSnippet/get', {
+      filter: { operator: 'NOT', conditions: [{ text: 'fatura' }] },
+      emailIds: [a.id],
+    })
+    expect(res.list[0].subject).toBeNull()
   })
 })

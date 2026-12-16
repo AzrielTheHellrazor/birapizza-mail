@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { Server as TlsServer } from 'node:tls'
 import { serve } from '@hono/node-server'
 import { OpsAlerter } from './alerts/alerter.js'
 import { createApp } from './app.js'
@@ -8,7 +8,12 @@ import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
+import { createImapServer } from './imap/server.js'
+import { ImapStore } from './imap/store.js'
+import { AccountAuthenticator } from './jmap/auth.js'
+import { PushHub } from './jmap/push.js'
 import { createLogger } from './lib/logger.js'
+import { TlsFiles } from './lib/tls-files.js'
 import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
 import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
@@ -21,6 +26,7 @@ import { AccountService } from './services/accounts.js'
 import { MessageStore } from './services/messages.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
+import { createSubmissionSmtp } from './smtp/submission.js'
 import { FsBlobStore } from './store/blobs.js'
 import { WebhookDispatcher } from './webhooks/dispatcher.js'
 import { recordReceived } from './webhooks/events.js'
@@ -71,18 +77,19 @@ const srs = new Srs(
   config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
 )
 const forwarder = new Forwarder(new OutboundQueue(db, blobs, outboundScan), srs, logger)
+// One key/certificate pair for every mail listener, re-read hourly so a renewed
+// certificate is served without a restart.
+const tlsFiles =
+  config.SMTP_TLS_KEY_FILE && config.SMTP_TLS_CERT_FILE
+    ? new TlsFiles(config.SMTP_TLS_KEY_FILE, config.SMTP_TLS_CERT_FILE, logger)
+    : null
+tlsFiles?.start()
 const smtp =
   config.SMTP_INBOUND_PORT > 0
     ? createInboundSmtp({
         hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
         maxMessageBytes: config.MAX_MESSAGE_BYTES,
-        tls:
-          config.SMTP_TLS_KEY_FILE && config.SMTP_TLS_CERT_FILE
-            ? {
-                key: readFileSync(config.SMTP_TLS_KEY_FILE),
-                cert: readFileSync(config.SMTP_TLS_CERT_FILE),
-              }
-            : undefined,
+        tls: tlsFiles?.material,
         accounts: new AccountService(db, store),
         store,
         logger,
@@ -107,10 +114,76 @@ const smtp =
         },
       })
     : null
+if (smtp) tlsFiles?.onChange((m) => smtp.updateSecureContext({ key: m.key, cert: m.cert }))
 smtp?.on('error', (err) => logger.error('smtp server error', { error: String(err) }))
 smtp?.listen(config.SMTP_INBOUND_PORT, () =>
   logger.info('smtp listening', { port: config.SMTP_INBOUND_PORT }),
 )
+
+// Message submission for mail clients (587 STARTTLS, 465 implicit TLS).
+const submissionTls = tlsFiles?.material
+const submissionAuth = new AccountAuthenticator(db)
+const submissionQueue = new OutboundQueue(db, blobs, outboundScan)
+const submissionServers = (
+  [
+    [config.SUBMISSION_PORT, false],
+    [config.SUBMISSIONS_PORT, true],
+  ] as const
+)
+  .filter(([port]) => port > 0)
+  .map(([port, secure]) => {
+    const server = createSubmissionSmtp({
+      hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      maxMessageBytes: config.MAX_MESSAGE_BYTES,
+      tls: submissionTls,
+      secure,
+      authenticator: submissionAuth,
+      queue: submissionQueue,
+      logger,
+      ipLimits: {
+        maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
+        connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
+      },
+    })
+    tlsFiles?.onChange((m) => server.updateSecureContext({ key: m.key, cert: m.cert }))
+    server.on('error', (err) => logger.error('submission server error', { error: String(err) }))
+    server.listen(port, () => logger.info('submission listening', { port, secure }))
+    return server
+  })
+
+// IMAP for mail clients (143 STARTTLS, 993 implicit TLS).
+const imapStore = new ImapStore(db, store)
+const imapPush = new PushHub(listen, logger)
+const imapServers = (
+  [
+    [config.IMAP_PORT, false],
+    [config.IMAPS_PORT, true],
+  ] as const
+)
+  .filter(([port]) => port > 0)
+  .map(([port, secure]) => {
+    const server = createImapServer({
+      hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      store: imapStore,
+      authenticator: submissionAuth,
+      push: imapPush,
+      logger,
+      tls: submissionTls,
+      secure,
+      maxMessageBytes: config.MAX_MESSAGE_BYTES,
+      ipLimits: {
+        maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
+        connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
+      },
+    })
+    // STARTTLS reads the shared pair at handshake time; implicit TLS needs a new context.
+    if (server instanceof TlsServer) {
+      tlsFiles?.onChange((m) => server.setSecureContext({ key: m.key, cert: m.cert }))
+    }
+    server.on('error', (err) => logger.error('imap server error', { error: String(err) }))
+    server.listen(port, () => logger.info('imap listening', { port, secure }))
+    return server
+  })
 
 const worker = config.OUTBOUND_ENABLED
   ? new DeliveryWorker({
@@ -167,7 +240,10 @@ webhooks.start()
 
 const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
+  tlsFiles?.stop()
   smtp?.close(() => {})
+  for (const s of submissionServers) s.close(() => {})
+  for (const s of imapServers) s.close(() => {})
   void worker?.stop()
   guard.stop()
   blocklists?.stop()
