@@ -8,6 +8,11 @@ const ConfigSchema = z.object({
     .string()
     .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/, 'MAIL_BASE_DOMAIN must be a lowercase domain')
     .default('mail.bira.pizza'),
+  /**
+   * Slug of the app whose primary domain is MAIL_BASE_DOMAIN itself (e.g. `bira` -> `@bira.pizza`).
+   * Other apps get `<slug>.<MAIL_BASE_DOMAIN>`.
+   */
+  BASE_DOMAIN_APP: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   /** Directory for raw messages and other blobs. */
   BLOB_DIR: z.string().min(1).default('./data/blobs'),
   /** Largest message accepted, in bytes (default 25 MiB). */
@@ -56,6 +61,11 @@ const ConfigSchema = z.object({
   /** Key for SRS bounce addresses of forwarded mail. Unset: derived from ADMIN_TOKEN. */
   SRS_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
   /** Most forwarding addresses per account. */
+  /**
+   * Existing local account that receives postmaster@, abuse@, hostmaster@ and mailer-daemon@
+   * of every served domain (RFC 2142). Unset: those addresses are refused.
+   */
+  OPERATOR_MAILBOX: z.preprocess((v) => (v === '' ? undefined : v), z.email().optional()),
   FORWARD_MAX_TARGETS: z.coerce.number().int().min(0).max(50).default(5),
   /** Public base URL of this API (unsubscribe links). Default: https://api.<MAIL_BASE_DOMAIN> */
   PUBLIC_API_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),

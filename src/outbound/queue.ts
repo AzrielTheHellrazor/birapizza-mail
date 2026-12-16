@@ -16,7 +16,7 @@ import type { SpamChecker, SpamResult } from '../smtp/spam.js'
 import type { BlobStore } from '../store/blobs.js'
 import { parseMessage } from '../store/parse.js'
 import { recordEmailEvents } from '../webhooks/events.js'
-import { ensureDkimKey, signMessage } from './dkim.js'
+import { signingKey, signMessage } from './dkim.js'
 
 export interface EnqueueInput {
   app: App
@@ -166,7 +166,7 @@ export class OutboundQueue {
     // Signed by the sender's domain, so DKIM aligns with the From header for DMARC.
     await this.assertNotSpam(app, mailFrom, recipients, input.raw)
 
-    const key = await ensureDkimKey(this.db, app, domainOf(mailFrom))
+    const key = await signingKey(this.db, app, domainOf(mailFrom))
     const signed = await signMessage(input.raw, key)
     const parsed = await parseMessage(input.raw)
     const blobId = await this.blobs.put(signed)

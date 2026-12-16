@@ -1,8 +1,10 @@
-import { and, desc, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull, like } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type ApiKey, type App, apiKeys, apps } from '../db/schema.js'
+import { type ApiKey, type App, apiKeys, apps, mailAccounts } from '../db/schema.js'
 import { generateApiKey } from '../lib/api-key.js'
+import { baseDomain } from '../lib/base-domain.js'
 import { conflict, notFound } from '../lib/errors.js'
+import type { Logger } from '../lib/logger.js'
 
 const PG_UNIQUE_VIOLATION = '23505'
 
@@ -16,13 +18,66 @@ export class AppService {
   constructor(
     private readonly db: Db,
     private readonly mailBaseDomain: string,
+    /** Slug of the app that uses the base domain itself (BASE_DOMAIN_APP). */
+    private readonly baseDomainApp?: string,
   ) {}
+
+  /** `<base>` for the BASE_DOMAIN_APP app, `<slug>.<base>` for every other app. */
+  primaryDomainFor(slug: string): string {
+    return slug === this.baseDomainApp ? this.mailBaseDomain : `${slug}.${this.mailBaseDomain}`
+  }
+
+  /**
+   * Moves every app whose primary domain no longer matches MAIL_BASE_DOMAIN/BASE_DOMAIN_APP to
+   * its new domain, together with the accounts on the old primary domain (no alias is kept).
+   * An account whose new address is already taken stays where it is and is logged.
+   */
+  async reconcileDomains(logger: Logger): Promise<void> {
+    for (const app of await this.list()) {
+      const from = app.mailDomain
+      const to = this.primaryDomainFor(app.slug)
+      if (from === to) continue
+      const [holder] = await this.db
+        .select({ id: apps.id })
+        .from(apps)
+        .where(eq(apps.mailDomain, to))
+      if (holder) {
+        logger.error('app domain move skipped: domain is taken', { app: app.slug, from, to })
+        continue
+      }
+      const result = await this.db.transaction(async (tx) => {
+        await tx.update(apps).set({ mailDomain: to }).where(eq(apps.id, app.id))
+        const accounts = await tx
+          .select({ id: mailAccounts.id, localPart: mailAccounts.localPart })
+          .from(mailAccounts)
+          .where(and(eq(mailAccounts.appId, app.id), like(mailAccounts.address, `%@${from}`)))
+        const skipped: string[] = []
+        for (const a of accounts) {
+          const address = `${a.localPart}@${to}`
+          const [taken] = await tx
+            .select({ id: mailAccounts.id })
+            .from(mailAccounts)
+            .where(eq(mailAccounts.address, address))
+          if (taken) skipped.push(address)
+          else await tx.update(mailAccounts).set({ address }).where(eq(mailAccounts.id, a.id))
+        }
+        return { moved: accounts.length - skipped.length, skipped }
+      })
+      logger.info('app domain moved', { app: app.slug, from, to, accounts: result.moved })
+      if (result.skipped.length > 0) {
+        logger.warn('accounts left on the old domain: the new address is taken', {
+          app: app.slug,
+          addresses: result.skipped,
+        })
+      }
+    }
+  }
 
   async create(input: { slug: string; name: string }): Promise<App> {
     try {
       const [app] = await this.db
         .insert(apps)
-        .values({ ...input, mailDomain: `${input.slug}.${this.mailBaseDomain}` })
+        .values({ ...input, mailDomain: this.primaryDomainFor(input.slug) })
         .returning()
       if (!app) throw new Error('insert returned no row')
       return app
@@ -44,7 +99,12 @@ export class AppService {
 
   async update(
     id: string,
-    patch: { name?: string; status?: App['status']; dailySendLimit?: number },
+    patch: {
+      name?: string
+      status?: App['status']
+      dailySendLimit?: number
+      baseDomainAccess?: boolean
+    },
   ): Promise<App> {
     const [app] = await this.db.update(apps).set(patch).where(eq(apps.id, id)).returning()
     if (!app) throw notFound('App')
@@ -132,6 +192,8 @@ export function serializeApp(app: App) {
     mail_domain: app.mailDomain,
     status: app.status,
     daily_send_limit: app.dailySendLimit,
+    base_domain_access: app.baseDomainAccess,
+    base_domain: baseDomain() ?? null,
     sending_paused: app.sendingPausedAt !== null,
     sending_paused_at: app.sendingPausedAt?.toISOString() ?? null,
     sending_paused_reason: app.sendingPausedReason,

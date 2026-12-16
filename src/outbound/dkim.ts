@@ -3,7 +3,8 @@ import { promisify } from 'node:util'
 import { and, desc, eq } from 'drizzle-orm'
 import { dkimSign } from 'mailauth'
 import type { Db } from '../db/client.js'
-import { type App, type DkimKey, dkimKeys } from '../db/schema.js'
+import { type App, apps, type DkimKey, dkimKeys } from '../db/schema.js'
+import { baseDomain, isUnderBase } from '../lib/base-domain.js'
 
 const generate = promisify(generateKeyPair)
 
@@ -63,6 +64,20 @@ export async function activeDkimKey(
 
 export async function ensureDkimKey(db: Db, app: App, domain = app.mailDomain): Promise<DkimKey> {
   return (await activeDkimKey(db, app, domain)) ?? createDkimKey(db, app, domain)
+}
+
+/**
+ * The key that signs mail from `domain`. Mail from the base domain and from every
+ * `<slug>.<base>` app domain is signed with the base domain's key (d=<base>): DMARC's relaxed
+ * alignment accepts it, so a new app needs no DKIM record of its own. Other domains (custom
+ * domains) use their own key.
+ */
+export async function signingKey(db: Db, app: App, domain: string): Promise<DkimKey> {
+  const base = baseDomain()
+  if (!base || !isUnderBase(domain)) return ensureDkimKey(db, app, domain)
+  const [owner] = await db.select().from(apps).where(eq(apps.mailDomain, base))
+  const keyApp = owner ?? app
+  return ensureDkimKey(db, keyApp, base)
 }
 
 /**

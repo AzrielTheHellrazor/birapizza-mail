@@ -2,6 +2,7 @@ import { resolveMx as dnsResolveMx, resolveTxt as dnsResolveTxt } from 'node:dns
 import { and, asc, count, eq, isNotNull, like } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { type App, type AppDomain, appDomains, apps, mailAccounts } from '../db/schema.js'
+import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
 import { dkimTxt, ensureDkimKey } from '../outbound/dkim.js'
@@ -30,6 +31,10 @@ const isUniqueViolation = (err: unknown) => {
 export const domainOf = (address: string) =>
   address.slice(address.lastIndexOf('@') + 1).toLowerCase()
 
+/** True when the app may use `<local>@<MAIL_BASE_DOMAIN>` without owning it. */
+export const mayUseBaseDomain = (app: App, domain: string) =>
+  app.baseDomainAccess && domain === baseDomain()
+
 /** The app's domains that may receive and send: the primary one first, then verified ones. */
 export async function sendingDomains(db: Db, app: App): Promise<string[]> {
   const rows = await db
@@ -37,7 +42,9 @@ export async function sendingDomains(db: Db, app: App): Promise<string[]> {
     .from(appDomains)
     .where(and(eq(appDomains.appId, app.id), isNotNull(appDomains.verifiedAt)))
     .orderBy(asc(appDomains.domain))
-  return [app.mailDomain, ...rows.map((r) => r.domain)]
+  const base = baseDomain()
+  const extra = app.baseDomainAccess && base ? [base] : []
+  return [...new Set([app.mailDomain, ...extra, ...rows.map((r) => r.domain)])]
 }
 
 /** Throws 422 unless `address` is on one of the app's usable domains. */
@@ -48,7 +55,7 @@ export async function assertOwnAddress(
   path = 'from',
 ): Promise<void> {
   const domain = domainOf(address)
-  if (domain === app.mailDomain) return
+  if (domain === app.mailDomain || mayUseBaseDomain(app, domain)) return
   const [row] = await db
     .select({ id: appDomains.id })
     .from(appDomains)

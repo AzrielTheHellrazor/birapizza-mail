@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { AdminSessions } from './admin/session.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
+import { setBaseDomain } from './lib/base-domain.js'
 import { ApiError } from './lib/errors.js'
 import type { Logger } from './lib/logger.js'
 import { parseWith } from './lib/validation.js'
@@ -41,7 +42,7 @@ import { UnsubscribeTokens } from './unsubscribe/token.js'
 export interface AppDeps {
   db: Db
   config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'> &
-    Partial<Pick<Config, 'FORWARD_MAX_TARGETS' | 'PUBLIC_API_URL'>>
+    Partial<Pick<Config, 'FORWARD_MAX_TARGETS' | 'PUBLIC_API_URL' | 'BASE_DOMAIN_APP'>>
   logger: Logger
   blobs: BlobStore
   /** Postgres LISTEN, for JMAP push. */
@@ -53,7 +54,8 @@ export interface AppDeps {
 }
 
 export function createApp({ db, config, logger, blobs, listen, resolver, outboundScan }: AppDeps) {
-  const apps = new AppService(db, config.MAIL_BASE_DOMAIN)
+  setBaseDomain(config.MAIL_BASE_DOMAIN)
+  const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
   const store = new MessageStore(db, blobs)
   const accounts = new AccountService(db, store)
   const queue = new OutboundQueue(db, blobs, outboundScan)

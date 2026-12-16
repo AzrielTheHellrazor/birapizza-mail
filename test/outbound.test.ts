@@ -129,7 +129,8 @@ describe('outbound delivery', () => {
       },
     })
     expect(verified.results[0]?.status.result).toBe('pass')
-    expect(verified.results[0]?.signingDomain).toBe('shop.mail.example.test')
+    // `<slug>.<base>` apps are signed with the base domain's key (relaxed DMARC alignment).
+    expect(verified.results[0]?.signingDomain).toBe('mail.example.test')
 
     expect(await statusOf('ayse@example.com')).toMatchObject({ status: 'delivered', attempts: 1 })
     const events = await t.db.select().from(emailEvents)
@@ -276,7 +277,7 @@ describe('sending rules', () => {
 })
 
 describe('GET /admin/apps/:id/dns', () => {
-  it('returns MX, SPF, DKIM and DMARC records and keeps the DKIM key stable', async () => {
+  it('returns MX, SPF and the base DKIM record and keeps the DKIM key stable', async () => {
     const s = await setup()
     const r1 = await (await t.admin('GET', `/admin/apps/${s.app.id}/dns`)).json()
     const r2 = await (await t.admin('GET', `/admin/apps/${s.app.id}/dns`)).json()
@@ -285,8 +286,12 @@ describe('GET /admin/apps/:id/dns', () => {
       { type: 'MX', name: 'shop.mail.example.test', value: 'mx.example.test', priority: 10 },
       { type: 'TXT', name: 'shop.mail.example.test', value: 'v=spf1 mx ~all' },
       { type: 'TXT', value: expect.stringMatching(/^v=DKIM1; k=rsa; p=[A-Za-z0-9+/=]{300,}$/) },
-      { type: 'TXT', name: '_dmarc.shop.mail.example.test' },
     ])
-    expect(r1.records[2].name).toMatch(/^bm\d{6}\._domainkey\.shop\.mail\.example\.test$/)
+    expect(r1.records).toHaveLength(3)
+    expect(r1.records[2].name).toMatch(/^bm\d{6}\._domainkey\.mail\.example\.test$/)
+    expect(r1.wildcard).toEqual([
+      { type: 'MX', name: '*.mail.example.test', value: 'mx.example.test', priority: 10 },
+      { type: 'TXT', name: '*.mail.example.test', value: 'v=spf1 mx ~all' },
+    ])
   })
 })

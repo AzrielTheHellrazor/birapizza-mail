@@ -211,6 +211,10 @@ async function pageApp(id) {
         : h('button', { class: 'secondary', onclick: async () => { const reason = prompt('Duraklatma nedeni?') || undefined; await api('POST', '/apps/' + id + '/pause', { reason }); reload() } }, 'Gönderimi duraklat'),
       h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); await api('PATCH', '/apps/' + id, { daily_send_limit: Number(limit.value) }); toast('Limit kaydedildi'); reload() } },
         h('label', {}, 'Günlük gönderim limiti', limit), h('button', {}, 'Kaydet')),
+      a.base_domain && a.mail_domain !== a.base_domain
+        ? h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { base_domain_access: !a.base_domain_access }); toast('Kaydedildi'); reload() } },
+          a.base_domain_access ? '@' + a.base_domain + ' iznini kaldır' : '@' + a.base_domain + ' adreslerine izin ver')
+        : '',
       h('a', { href: '#/accounts?app_id=' + id }, 'Hesaplar'),
       h('a', { href: '#/outbound?app_id=' + id }, 'Giden'),
       h('a', { href: '#/logs?app_id=' + id }, 'Loglar'),
@@ -411,6 +415,7 @@ async function appSections(id, a) {
   // Accounts
   const local = h('input', { placeholder: 'yerel kısım', required: true })
   const domainSel = h('select', {}, h('option', { value: a.mail_domain }, a.mail_domain),
+    a.base_domain_access && a.base_domain !== a.mail_domain ? h('option', { value: a.base_domain }, a.base_domain) : '',
     domains.filter((d) => d.status === 'verified').map((d) => h('option', { value: d.domain }, d.domain)))
   const dname = h('input', { placeholder: 'görünen ad' })
   const pw = h('input', { type: 'password', placeholder: 'şifre (boş: üret)', minlength: 12, autocomplete: 'new-password' })
