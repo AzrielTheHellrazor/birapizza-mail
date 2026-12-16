@@ -25,6 +25,7 @@ export const PANEL_HTML = `<!doctype html>
   <nav id="nav">
     <a href="#/">Genel bakış</a>
     <a href="#/apps">Uygulamalar</a>
+    <a href="#/setup">Yeni uygulama</a>
     <a href="#/accounts">Hesaplar</a>
     <a href="#/outbound">Giden kuyruk</a>
     <a href="#/suppressions">Engel listesi</a>
@@ -70,6 +71,11 @@ pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 .more{margin-top:.8rem}
 #toast{position:fixed;bottom:1rem;right:1rem;background:var(--fg);color:var(--bg);padding:.6rem 1rem;border-radius:8px;max-width:480px}
 .login{display:grid;place-items:center;min-height:100vh}.login-card{display:flex;flex-direction:column;gap:.8rem;width:320px}
+.steps{display:flex;gap:1rem;list-style:none;padding:0;margin:0 0 1rem;flex-wrap:wrap;counter-reset:s}
+.steps li{color:var(--muted);counter-increment:s}.steps li::before{content:counter(s) '. '}
+.steps li.active{color:var(--fg);font-weight:600}.steps li.done{color:var(--ok)}
+.copy{margin:.6rem 0}.copy pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.6rem}
+textarea{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 .secret{padding:.6rem;border:1px dashed var(--warn);border-radius:6px;word-break:break-all}
 `
 
@@ -104,7 +110,7 @@ function toast(msg) {
   toast.timer = setTimeout(() => { t.hidden = true }, 5000)
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, quiet) {
   const res = await fetch('/admin' + path, {
     method,
     credentials: 'same-origin',
@@ -116,8 +122,8 @@ async function api(method, path, body) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const e = data.error || {}
-    const msg = (e.message || res.statusText) + (e.details ? ': ' + e.details.map((d) => d.path + ' ' + d.message).join(', ') : '')
-    toast('Hata: ' + msg)
+    const msg = (e.message || res.statusText) + (Array.isArray(e.details) ? ': ' + e.details.map((d) => d.path + ' ' + d.message).join(', ') : '')
+    if (!quiet) toast('Hata: ' + msg)
     throw new Error(msg)
   }
   return data
@@ -177,6 +183,7 @@ async function pageApps() {
   const name = h('input', { placeholder: 'Ad', required: true })
   $main.replaceChildren(
     h('h1', {}, 'Uygulamalar'),
+    h('p', {}, h('a', { href: '#/setup' }, 'Sihirbazla yeni uygulama kur →')),
     h('form', { class: 'filters', onsubmit: async (e) => {
       e.preventDefault()
       const r = await api('POST', '/apps', { slug: slug.value.trim(), name: name.value.trim() })
@@ -692,6 +699,159 @@ async function pageWebhook(appId, whId) {
   )
 }
 
+// ---------------------------------------------------------------- setup wizard
+
+const WIZARD_STEPS = ['Uygulama', 'Adresler ve alan adları', 'Limitler ve özellikler', 'Webhook', 'Özet']
+const wizard = { step: 0, data: null, options: null, result: null }
+
+function copyBox(label, text) {
+  return h('div', { class: 'copy' },
+    h('div', { class: 'row' }, h('strong', {}, label),
+      h('button', { class: 'secondary', type: 'button', onclick: async () => { await navigator.clipboard.writeText(text); toast('Kopyalandı') } }, 'Kopyala')),
+    h('pre', { class: 'mono' }, text))
+}
+
+const slugify = (s) => s.toLowerCase().replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/^[^a-z]+/, '').slice(0, 32)
+
+async function pageSetup() {
+  if (!wizard.options) wizard.options = await api('GET', '/setup/options')
+  if (!wizard.data) {
+    wizard.data = { name: '', slug: '', base_addresses: [], custom_domains: [], features: Object.fromEntries(wizard.options.features.map((f) => [f, true])),
+      daily_send_limit: wizard.options.defaults.daily_send_limit, max_accounts: null, webhook_url: '', webhook_events: ['email.delivered', 'email.bounced', 'email.received'] }
+  }
+  if (wizard.result) return renderSetupResult(wizard.result)
+  const d = wizard.data
+  const base = wizard.options.base_domain
+  const steps = h('ol', { class: 'steps' }, WIZARD_STEPS.map((s, i) => h('li', { class: i === wizard.step ? 'active' : i < wizard.step ? 'done' : '' }, s)))
+  const body = h('div', { class: 'card' })
+  const go = (n) => { wizard.step = n; pageSetup() }
+  const nav = (next, label) => h('div', { class: 'row more' },
+    wizard.step > 0 ? h('button', { type: 'button', class: 'secondary', onclick: () => go(wizard.step - 1) }, 'Geri') : '',
+    h('button', { type: 'submit' }, label || 'İleri'),
+    h('button', { type: 'button', class: 'link', onclick: () => { wizard.data = null; wizard.step = 0; location.hash = '#/apps' } }, 'Vazgeç'))
+
+  if (wizard.step === 0) {
+    const name = h('input', { value: d.name, required: true, placeholder: 'Örn. Dükkan' })
+    const slug = h('input', { value: d.slug, required: true, placeholder: 'dukkan' })
+    const status = h('div', { class: 'muted' })
+    let edited = Boolean(d.slug)
+    let timer = null
+    const check = () => { clearTimeout(timer); timer = setTimeout(async () => {
+      if (!slug.value) { status.textContent = ''; return }
+      const r = await api('GET', '/setup/slug?slug=' + encodeURIComponent(slug.value))
+      status.replaceChildren(!r.valid ? h('span', { class: 'error' }, r.message || 'Geçersiz slug')
+        : r.available ? h('span', {}, 'Boş. Birincil adres: ', h('span', { class: 'mono' }, '…@' + r.mail_domain))
+        : h('span', { class: 'error' }, 'Bu slug kullanılıyor'))
+    }, 250) }
+    name.addEventListener('input', () => { if (!edited) { slug.value = slugify(name.value); check() } })
+    slug.addEventListener('input', () => { edited = true; check() })
+    body.append(h('form', { onsubmit: async (e) => {
+      e.preventDefault()
+      const r = await api('GET', '/setup/slug?slug=' + encodeURIComponent(slug.value))
+      if (!r.valid || !r.available) { toast(r.valid ? 'Bu slug kullanılıyor' : (r.message || 'Geçersiz slug')); return }
+      d.name = name.value.trim(); d.slug = slug.value; go(1)
+    } }, h('h2', {}, 'Uygulama bilgisi'),
+      h('div', { class: 'row' }, h('label', {}, 'Ad', name), h('label', {}, 'Slug (değişmez)', slug)), status, nav()))
+    if (d.slug) check()
+  } else if (wizard.step === 1) {
+    const addrs = h('input', { value: d.base_addresses.join(', '), placeholder: 'noreply, destek', size: 40 })
+    const addrStatus = h('div', { class: 'muted' })
+    let timer = null
+    const parseList = (v) => v.split(/[\\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean)
+    const checkAddrs = () => { clearTimeout(timer); timer = setTimeout(async () => {
+      const list = parseList(addrs.value)
+      const res = await Promise.all(list.map((l) => api('GET', '/setup/address?local_part=' + encodeURIComponent(l), undefined, true).catch(() => ({ address: l, invalid: true }))))
+      addrStatus.replaceChildren(...res.map((r) => h('div', {}, h('span', { class: 'mono' }, r.address + ' '),
+        r.invalid ? badge('geçersiz', 's-bounced') : r.available ? badge('boş', 's-active') : badge('alınmış', 's-bounced'))))
+    }, 300) }
+    addrs.addEventListener('input', checkAddrs)
+    const domains = h('textarea', { rows: 3, cols: 40, placeholder: 'ornek.com (satır başına bir alan adı)' })
+    domains.value = d.custom_domains.join('\\n')
+    body.append(h('form', { onsubmit: (e) => {
+      e.preventDefault()
+      d.base_addresses = parseList(addrs.value)
+      d.custom_domains = domains.value.split(/\\s+/).map((x) => x.trim().toLowerCase()).filter(Boolean)
+      if (d.custom_domains.length) d.features.custom_domains = true
+      go(2)
+    } }, h('h2', {}, 'Ek adres ve alan adları (isteğe bağlı)'),
+      h('p', { class: 'muted' }, 'Uygulama her durumda ', h('span', { class: 'mono' }, d.slug + '.' + base), ' alan adını alır.'),
+      h('label', {}, '@' + base + ' gönderim adresleri (virgülle)', addrs), addrStatus,
+      h('label', { class: 'more' }, 'Kendi alan adları', domains),
+      h('p', { class: 'muted' }, 'Kendi alan adı için DNS kayıtları kurulumdan sonra gösterilir; doğrulama bitmeden de kurulum tamamlanır.'),
+      nav()))
+    if (d.base_addresses.length) checkAddrs()
+  } else if (wizard.step === 2) {
+    const boxes = wizard.options.features.map((f) => { const b = h('input', { type: 'checkbox', name: f }); b.checked = d.features[f] !== false; return b })
+    const limit = h('input', { type: 'number', min: 0, value: d.daily_send_limit })
+    const max = h('input', { type: 'number', min: 0, placeholder: 'sınırsız', value: d.max_accounts ?? '' })
+    body.append(h('form', { onsubmit: (e) => {
+      e.preventDefault()
+      for (const b of boxes) d.features[b.name] = b.checked
+      d.daily_send_limit = Number(limit.value); d.max_accounts = max.value === '' ? null : Number(max.value)
+      go(d.features.webhooks ? 3 : 4)
+    } }, h('h2', {}, 'Limitler ve özellikler'),
+      h('div', { class: 'row' }, ...boxes.map((b) => h('label', { class: 'row' }, b, ' ' + (FEATURE_LABELS[b.name] || b.name)))),
+      h('div', { class: 'row more' }, h('label', {}, 'Günlük gönderim limiti', limit), h('label', {}, 'En fazla hesap', max)),
+      h('p', { class: 'muted' }, 'Gönderim her uygulamada açıktır.'), nav()))
+  } else if (wizard.step === 3) {
+    const url = h('input', { type: 'url', value: d.webhook_url, placeholder: 'https://… (boş bırakılabilir)', size: 50 })
+    const chosen = new Set(d.webhook_events)
+    const evs = h('div', { class: 'row' }, wizard.options.webhook_events.map((ev) => h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: chosen.has(ev), onchange: (e) => { if (e.target.checked) chosen.add(ev); else chosen.delete(ev) } }), ev)))
+    body.append(h('form', { onsubmit: (e) => { e.preventDefault(); d.webhook_url = url.value.trim(); d.webhook_events = [...chosen]; go(4) } },
+      h('h2', {}, 'Webhook (isteğe bağlı)'), h('label', {}, 'URL', url), h('div', { class: 'more' }, evs), nav()))
+  } else {
+    const on = wizard.options.features.filter((f) => d.features[f])
+    const row = (k, v) => h('tr', {}, h('th', {}, k), h('td', {}, v))
+    body.append(h('form', { onsubmit: async (e) => {
+      e.preventDefault()
+      const payload = { slug: d.slug, name: d.name, features: d.features, daily_send_limit: d.daily_send_limit, max_accounts: d.max_accounts }
+      if (d.base_addresses.length) payload.base_addresses = d.base_addresses
+      if (d.custom_domains.length) payload.custom_domains = d.custom_domains
+      if (d.features.webhooks && d.webhook_url) payload.webhook = { url: d.webhook_url, events: d.webhook_events }
+      wizard.result = await api('POST', '/setup', payload)
+      wizard.data = null; wizard.step = 0; appsCache = null
+      pageSetup()
+    } }, h('h2', {}, 'Özet'),
+      table(['', ''], [
+        row('Uygulama', d.name + ' (' + d.slug + ')'),
+        row('Birincil alan adı', d.slug + '.' + base),
+        row('@' + base + ' adresleri', d.base_addresses.join(', ') || '-'),
+        row('Kendi alan adları', d.custom_domains.join(', ') || '-'),
+        row('Özellikler', on.map((f) => FEATURE_LABELS[f] || f).join(', ') || '-'),
+        row('Günlük limit', d.daily_send_limit),
+        row('En fazla hesap', d.max_accounts ?? 'sınırsız'),
+        row('Webhook', d.features.webhooks && d.webhook_url ? d.webhook_url : '-'),
+      ]), nav(null, 'Kur')))
+  }
+  $main.replaceChildren(h('h1', {}, 'Yeni uygulama kur'), steps, body)
+}
+
+function renderSetupResult(r) {
+  const g = r.guide
+  const done = () => { wizard.result = null; location.hash = '#/apps/' + r.app.id }
+  $main.replaceChildren(
+    h('h1', {}, r.app.name + ' kuruldu ', h('span', { class: 'muted mono' }, r.app.mail_domain)),
+    h('div', { class: 'secret' }, 'API anahtarı yalnız şimdi gösterilir. Kaydetmeden bu sayfadan çıkmayın.'),
+    h('h2', {}, 'API anahtarı ve .env'),
+    copyBox('.env', g.env),
+    r.webhook ? copyBox('Webhook imza anahtarı (BIRAMAIL_WEBHOOK_SECRET)', r.webhook.secret) : '',
+    h('h2', {}, 'Kodunuza ekleyin'),
+    h('p', { class: 'muted' }, 'API Resend ile uyumludur. Gönderen adresi örneklerde ', h('span', { class: 'mono' }, g.from), '. Ayrıntılar: ', h('a', { href: g.docs_url, target: '_blank', rel: 'noopener' }, 'Dev Guide'), '.'),
+    copyBox('TypeScript SDK (@birapizza/mail)', g.snippets.typescript),
+    copyBox('fetch', g.snippets.fetch),
+    copyBox('curl', g.snippets.curl),
+    h('h2', {}, 'Yapay zekâ ile kurun (MCP)'),
+    h('p', { class: 'muted' }, 'MCP adresi: ', h('span', { class: 'mono' }, g.mcp.url), '. Claude Code için:'),
+    copyBox('Claude Code', g.mcp.claude_code),
+    r.domains.length ? h('h2', {}, 'Kendi alan adlarınızın DNS kayıtları') : '',
+    ...r.domains.map((x) => h('div', { class: 'more' },
+      h('strong', {}, x.domain.domain + ' '), h('a', { href: '#/apps/' + r.app.id + '/domains/' + x.domain.id, onclick: () => { wizard.result = null } }, 'doğrula →'),
+      table(['Tür', 'Ad', 'Değer'], x.records.map((rec) => h('tr', {}, h('td', {}, rec.type), h('td', { class: 'mono' }, rec.name), h('td', { class: 'mono wrap' }, (rec.priority ? rec.priority + ' ' : '') + rec.value)))))),
+    h('div', { class: 'row more' }, h('button', { onclick: done }, 'Kaydettim, uygulamaya git')),
+  )
+}
+
 // ---------------------------------------------------------------- router
 
 async function route() {
@@ -710,6 +870,7 @@ async function route() {
     else if (parts[0] === 'apps' && parts[2] === 'domains' && parts[3]) await pageDomain(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[2] === 'webhooks' && parts[3]) await pageWebhook(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[1]) await pageApp(parts[1])
+    else if (parts[0] === 'setup') await pageSetup()
     else if (parts[0] === 'apps') await pageApps()
     else if (parts[0] === 'accounts') await pageAccounts(params)
     else if (parts[0] === 'outbound') await pageOutbound(params)
