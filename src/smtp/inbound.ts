@@ -6,6 +6,7 @@ import {
 } from 'smtp-server'
 import type { Forwarder } from '../forwarding/forwarder.js'
 import { Srs } from '../forwarding/srs.js'
+import { hasFeature } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
 import type { AccountService } from '../services/accounts.js'
 import type { MessageStore } from '../services/messages.js'
@@ -182,7 +183,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           }
           if (!found && isSrsBounce(address.address)) return callback()
           if (!found) return callback(smtpError(550, '5.1.1 No such user'))
-          if (found.app.status !== 'active') {
+          if (found.app.status !== 'active' || !hasFeature(found.app, 'mailboxes')) {
             return callback(smtpError(550, '5.2.1 Mailbox disabled'))
           }
           callback()
@@ -250,17 +251,18 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               ),
               raw,
             ])
-            const fwd = opts.forwarding
-              ? await opts.forwarding.forwarder.forward({
-                  app: found.app,
-                  account: found.account,
-                  sender: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
-                  // Without our Return-Path: the next hop adds its own (RFC 5321 4.4).
-                  raw: withTrace.subarray(withTrace.indexOf('\r\n') + 2),
-                  previous: raw,
-                  junk,
-                })
-              : null
+            const fwd =
+              opts.forwarding && hasFeature(found.app, 'forwarding')
+                ? await opts.forwarding.forwarder.forward({
+                    app: found.app,
+                    account: found.account,
+                    sender: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
+                    // Without our Return-Path: the next hop adds its own (RFC 5321 4.4).
+                    raw: withTrace.subarray(withTrace.indexOf('\r\n') + 2),
+                    previous: raw,
+                    junk,
+                  })
+                : null
             if (fwd?.forwarded && !found.account.forwardKeepCopy) {
               opts.logger.info('smtp forwarded only', {
                 session: session.id,

@@ -25,10 +25,10 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 |---|---|---|---|
 | GET | `/health` | yok | Canlılık |
 | GET | `/health/ready` | yok | Veritabanı erişilebilir mi |
-| POST | `/admin/apps` | admin | App oluştur `{ slug, name }` |
+| POST | `/admin/apps` | admin | App oluştur `{ slug, name, features?, max_accounts?, daily_send_limit? }` |
 | GET | `/admin/apps` | admin | App'leri listele |
 | GET | `/admin/apps/:id` | admin | App detayı |
-| PATCH | `/admin/apps/:id` | admin | `{ name?, status?: "active" \| "suspended", daily_send_limit? }` |
+| PATCH | `/admin/apps/:id` | admin | `{ name?, status?: "active" \| "suspended", daily_send_limit?, base_domain_access?, features?, max_accounts? }` |
 | POST | `/admin/feedback` | admin | Şikâyet raporu (ARF, `message/rfc822`) işle |
 | GET | `/admin/apps/:id/dns` | admin | App domaininin MX, SPF, DKIM, DMARC kayıtları |
 | POST | `/admin/apps/:id/keys` | admin | API anahtarı oluştur `{ name }` (anahtar bir kez döner) |
@@ -95,6 +95,28 @@ Her app'in birincil alan adı `<slug>.bira.pizza`'dır. App kendi alan adını d
 Aynı yerel kısım app'in her alan adında ayrı hesap olabilir (`ali@ornek.com` ve
 `ali@shop.bira.pizza`). Bir alan adını birden çok app ekleyebilir ama yalnızca biri doğrulayabilir;
 `bira.pizza` altındaki adlar eklenemez (servis dağıtır). App başına en fazla 20 alan adı.
+
+### Özellikler ve limitler (`features`, `max_accounts`)
+
+Her app'in açıp kapatılabilen özellikleri var. Gönderim (`/v1/emails`) her zaman açıktır.
+
+| Özellik | Kapsadığı yer |
+|---|---|
+| `mailboxes` | `/v1/accounts` (mesajlar dahil) ve hesaplara gelen posta (kapalıysa MX `550 Mailbox disabled`) |
+| `mail_access` | Hesapların JMAP, IMAP ve SMTP submission girişleri |
+| `forwarding` | Hesap yönlendirmesi (`PATCH /v1/accounts/:id { forwarding }`) ve gelen postanın yönlendirilmesi |
+| `invites` | `/v1/invites` ve `/v1/signup` |
+| `magic_links` | `/v1/magic-links` |
+| `templates` | `/v1/templates` ve `/v1/emails` içindeki `template` |
+| `webhooks` | `/v1/webhooks` |
+| `custom_domains` | `/v1/domains` |
+
+Kapalı bir özelliğe yapılan çağrı `403 { "error": { "code": "feature_disabled", "details": {
+"feature": "..." } } }` döner. `PATCH /admin/apps/:id { "features": { "webhooks": false } }` yalnız
+verilen anahtarları değiştirir; hiç ayarlanmamış özellik açık sayılır (eski app'ler hepsi açık
+başlar). `max_accounts` app'in en fazla kaç hesabı olabileceğidir (`null` = sınırsız); dolunca
+`POST /v1/accounts` `403 account_limit_reached` döner. Panelde app sayfasındaki "Özellikler ve
+limitler" kutusundan düzenlenir.
 
 ### Ana alan adı (`MAIL_BASE_DOMAIN`, `BASE_DOMAIN_APP`)
 

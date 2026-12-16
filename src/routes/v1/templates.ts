@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { ApiError } from '../../lib/errors.js'
+import { requireFeature } from '../../lib/features.js'
 import { parseBody } from '../../lib/validation.js'
 import { describeTemplates, LANGUAGES, render, TemplateError } from '../../templates/index.js'
 import type { AppEnv } from '../../types.js'
@@ -13,6 +14,7 @@ const PreviewBody = z.object({
 /** `/v1/templates`: the built-in templates, usable in `POST /v1/emails` as `template`. */
 export function v1TemplateRoutes() {
   return new Hono<AppEnv>()
+    .use(requireFeature('templates'))
     .get('/', (c) => c.json({ templates: describeTemplates() }))
     .post('/:name/preview', async (c) => {
       const body = await parseBody(c, PreviewBody)

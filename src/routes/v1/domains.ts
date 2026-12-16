@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { requireFeature } from '../../lib/features.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import { type DomainService, serializeDomain } from '../../services/domains.js'
 import type { AppEnv } from '../../types.js'
@@ -11,6 +12,7 @@ const IdParam = z.uuid()
 export function v1DomainRoutes(domains: DomainService) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
   return new Hono<AppEnv>()
+    .use(requireFeature('custom_domains'))
     .post('/', async (c) => {
       const app = c.get('app')
       const d = await domains.add(app, (await parseBody(c, CreateBody)).domain)
