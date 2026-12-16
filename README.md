@@ -127,6 +127,13 @@ Yönetici başka bir app'e `PATCH /admin/apps/:id { "base_domain_access": true }
 "domain": "bira.pizza" }` ile `@bira.pizza` hesabı açabilir ve bu adreslerden gönderebilir. Adresler
 tektir, aynı ad iki app'te açılamaz. İzin kaldırılırsa o hesaplara mail teslim edilmez.
 
+İzinli bir app `@bira.pizza`'dan yalnız **elindeki** adreslerle gönderebilir: o adreste bir hesabı
+olmalı ya da adresi `POST /v1/addresses { local_part }` ile gönderim adresi olarak ayırmış olmalı
+(`noreply@bira.pizza` gibi, posta kutusu açmadan). Bir adres tek app'e aittir: başka app onu ayıramaz,
+o adresle hesap açamaz ve ondan gönderemez. `GET /v1/addresses/availability?local_part=` adresin boş
+olup olmadığını söyler, `GET /v1/addresses` app'in adreslerini listeler, `DELETE /v1/addresses/:id`
+bırakır. `BASE_DOMAIN_APP` (ana alan adının sahibi) her adresten gönderebilir.
+
 Ana alan adı ve bütün `<slug>.<MAIL_BASE_DOMAIN>` alan adları ana alan adının DKIM anahtarıyla
 (`d=bira.pizza`) imzalanır; DMARC'ın gevşek hizalaması bunu kabul eder. Bu yüzden yeni bir app için
 DNS kaydı gerekmez, bir kerelik joker kayıtlar yeter: `*.bira.pizza MX 10 mail.bira.pizza` ve

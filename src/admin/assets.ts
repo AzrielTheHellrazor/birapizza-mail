@@ -515,7 +515,25 @@ async function appSections(id, a) {
           h('button', { class: 'danger', onclick: async () => { if (!confirm(w.url + ' silinsin mi?')) return; await appApi(id, 'DELETE', '/webhooks/' + w.id); reload() } }, 'Sil')))))
       : h('p', { class: 'muted' }, 'Webhook yok.'),
   ]
+  // Send addresses on the shared base domain
+  const baseAccess = a.base_domain_access && a.base_domain && a.base_domain !== a.mail_domain
+  const { addresses } = baseAccess ? await appApi(id, 'GET', '/addresses') : { addresses: [] }
+  const newAddr = h('input', { placeholder: 'noreply', required: true })
+  const addressesSection = [
+    h('h2', {}, '@' + a.base_domain + ' gönderim adresleri'),
+    h('form', { class: 'filters', onsubmit: async (e) => {
+      e.preventDefault()
+      await appApi(id, 'POST', '/addresses', { local_part: newAddr.value.trim() })
+      reload()
+    } }, h('label', {}, 'Adres ayır', newAddr), h('span', { class: 'muted' }, '@' + a.base_domain), h('button', {}, 'Ayır')),
+    addresses.length
+      ? table(['Adres', 'Ayrılma', ''], addresses.map((x) => h('tr', {},
+        h('td', { class: 'mono' }, x.address), h('td', {}, fmtTime(x.created_at)),
+        h('td', {}, h('button', { class: 'danger', onclick: async () => { if (!confirm(x.address + ' bırakılsın mı?')) return; await appApi(id, 'DELETE', '/addresses/' + x.id); reload() } }, 'Bırak')))))
+      : h('p', { class: 'muted' }, 'Ayrılmış adres yok. Bu uygulamanın @' + a.base_domain + ' hesapları da gönderim adresi sayılır.'),
+  ]
   return [
+    ...(baseAccess ? addressesSection : []),
     ...(on('mailboxes') ? accountsSection : []),
     ...(on('custom_domains') ? domainsSection : []),
     ...(on('webhooks') ? webhooksSection : []),

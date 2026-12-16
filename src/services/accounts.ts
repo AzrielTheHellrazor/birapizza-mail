@@ -1,6 +1,7 @@
 import { and, asc, count, eq, gt } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
+import { type App, apps, baseAddresses, type MailAccount, mailAccounts } from '../db/schema.js'
+import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
 import { assertFeature } from '../lib/features.js'
@@ -42,7 +43,17 @@ export class AccountService {
   ): Promise<{ account: MailAccount; generatedPassword?: string }> {
     assertFeature(app, 'mailboxes')
     const domain = (input.domain ?? app.mailDomain).toLowerCase()
-    if (domain !== app.mailDomain) await assertOwnAddress(this.db, app, `x@${domain}`, 'domain')
+    if (domain !== app.mailDomain) {
+      await assertOwnAddress(this.db, app, `x@${domain}`, 'domain', { domainOnly: true })
+    }
+    if (domain === baseDomain()) {
+      // A base domain address another app holds for sending cannot become a mailbox here.
+      const [held] = await this.db
+        .select({ appId: baseAddresses.appId })
+        .from(baseAddresses)
+        .where(eq(baseAddresses.localPart, input.localPart.toLowerCase()))
+      if (held && held.appId !== app.id) throw conflict('This address already exists')
+    }
     const generatedPassword = input.password ? undefined : randomBase62(24)
     const passwordHash = await hashPassword(input.password ?? (generatedPassword as string))
     try {

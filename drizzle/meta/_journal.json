@@ -134,6 +134,13 @@
       "when": 1797420851343,
       "tag": "0018_app_features",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797421137394,
+      "tag": "0019_base_addresses",
+      "breakpoints": true
     }
   ]
 }
