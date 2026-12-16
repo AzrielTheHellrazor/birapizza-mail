@@ -1,9 +1,11 @@
 # birapizza-mail (biramail)
 
-bira.pizza uygulamaları için çok kiracılı (multi-tenant) mail servisi. Stalwart'ı kademeli olarak
-değiştirecek olan servis. Stack: TypeScript, Hono, PostgreSQL (Drizzle ORM), Node 22.
+bira.pizza'nın kendi mail motoru: uygulamalar için çok kiracılı (multi-tenant) Mail API, masaüstü
+uygulaması ve webmail için JMAP/IMAP arka ucu. Stalwart'ın ve Resend'in yerini alır. Stack:
+TypeScript, Hono, PostgreSQL (Drizzle ORM), Node 22.
 
-Yol haritası ve kararlar: proje takip belgesi (biramail: proje takibi).
+**Projenin amacı, özellikleri, mimarisi, mevcut durumu ve planları: [docs/PROJECT.md](docs/PROJECT.md).**
+Bu dosya API başvurusudur. Eski masaüstü uygulaması belgeleri [deprecated/](deprecated/) altında.
 
 ## Kavramlar
 
@@ -317,7 +319,7 @@ SMTP oturumu açılır.
 - **Isınma ve kötüye kullanım:** her app'in 24 saatlik `daily_send_limit` sınırı var (varsayılan 200,
   `PATCH /admin/apps/:id` ile değişir). Gönderen adres yalnızca app'in kendi domaininden olabilir.
 - **Olaylar:** her alıcı için `queued`, `deferred`, `delivered`, `bounced`, `suppressed` olayları
-  `email_events` tablosuna yazılır (webhook'lar bir sonraki adımda).
+  `email_events` tablosuna yazılır ve webhook'lara iletilir.
 - **DNS:** `GET /admin/apps/:id/dns` app domaininin MX, SPF, DKIM ve DMARC kayıtlarını verir; DKIM
   anahtarı ilk çağrıda üretilir.
 
@@ -396,8 +398,8 @@ RFC 8058 tek tıkla çıkma başlıklarını ekler (DKIM imzası bunları kapsar
 istemcisinin POST'u veya sayfadaki onay butonu alıcıyı app'in suppression listesine (`unsubscribe`)
 ekler. Token imzalıdır, tablo tutulmaz.
 
-Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve (sonraki adımlarda) mailler
-bu servisin veritabanında tutulur.
+Servis kendi mail motorudur: Stalwart'a bağlanmaz. Hesaplar, şifreler ve mailler bu servisin
+veritabanında ve blob deposunda tutulur.
 
 ## IMAP (mail istemcileri)
 
