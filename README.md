@@ -26,6 +26,10 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/health` | yok | Canlılık |
 | GET | `/health/ready` | yok | Veritabanı erişilebilir mi |
 | POST | `/admin/apps` | admin | App oluştur `{ slug, name, features?, max_accounts?, daily_send_limit? }` |
+| POST | `/admin/setup` | admin | Kurulum sihirbazı tek çağrıda: `{ slug, name, features?, max_accounts?, daily_send_limit?, base_addresses?, custom_domains?, webhook?, key_name? }`. App, API anahtarı (bir kez), alan adlarının DNS kayıtları, webhook gizli anahtarı ve `guide` (`.env`, kod örnekleri, MCP komutu) döner; bir adım hata verirse her şey geri alınır |
+| GET | `/admin/setup/options` | admin | Sihirbazın seçenekleri (ana alan adı, özellikler, webhook olayları, varsayılanlar) |
+| GET | `/admin/setup/slug?slug=` | admin | Slug geçerli ve boş mu |
+| GET | `/admin/setup/address?local_part=` | admin | `@<ana alan adı>` adresi boş mu |
 | GET | `/admin/apps` | admin | App'leri listele |
 | GET | `/admin/apps/:id` | admin | App detayı |
 | PATCH | `/admin/apps/:id` | admin | `{ name?, status?: "active" \| "suspended", daily_send_limit?, base_domain_access?, features?, max_accounts? }` |
