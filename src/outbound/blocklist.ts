@@ -99,6 +99,7 @@ export class BlocklistMonitor {
 
   async check(): Promise<BlocklistHit[]> {
     const hits: BlocklistHit[] = []
+    let failed = 0
     await Promise.all(
       this.queries().map(async ([list, target, name]) => {
         let codes: string[]
@@ -107,12 +108,14 @@ export class BlocklistMonitor {
         } catch (err) {
           const code = (err as { code?: string }).code
           if (code !== 'ENOTFOUND' && code !== 'ENODATA') {
+            failed++
             this.logger.warn('blocklist query failed', { list, target, error: String(err) })
           }
           return
         }
         const errors = codes.filter((c) => c.startsWith('127.255.255.'))
         if (errors.length) {
+          failed++
           this.logger.error('blocklist refused the query', { list, target, codes: errors })
           await this.alerter.send({
             title: `${list} sorgusu reddedildi`,
@@ -137,8 +140,10 @@ export class BlocklistMonitor {
         repeatMs: 6 * 3600_000,
       })
     }
-    if (hits.length === 0)
-      this.logger.info('blocklist check clean', { queries: this.queries().length })
+    const queries = this.queries().length
+    // A failed query (SERVFAIL, refused key) is not evidence of a clean result.
+    if (hits.length === 0 && failed === 0) this.logger.info('blocklist check clean', { queries })
+    else if (hits.length === 0) this.logger.warn('blocklist check incomplete', { queries, failed })
     return hits
   }
 }
