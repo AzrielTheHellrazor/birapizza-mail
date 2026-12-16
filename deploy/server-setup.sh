@@ -30,7 +30,9 @@ EOT
   cat > "$DIR/app.env" <<EOT
 DATABASE_URL=postgres://biramail:$PGPASS@db:5432/biramail
 ADMIN_TOKEN=$(openssl rand -base64 48 | tr -d '\n')
-MAIL_BASE_DOMAIN=mail.bira.pizza
+MAIL_BASE_DOMAIN=bira.pizza
+BASE_DOMAIN_APP=bira
+PUBLIC_API_URL=https://api.mail.bira.pizza
 SMTP_HOSTNAME=mail.bira.pizza
 # Stalwart owns port 25 until the MX cutover: inbound SMTP stays off.
 SMTP_INBOUND_PORT=0

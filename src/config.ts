@@ -8,6 +8,11 @@ const ConfigSchema = z.object({
     .string()
     .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/, 'MAIL_BASE_DOMAIN must be a lowercase domain')
     .default('mail.bira.pizza'),
+  /**
+   * Slug of the app whose primary domain is MAIL_BASE_DOMAIN itself (e.g. `bira` -> `@bira.pizza`).
+   * Other apps get `<slug>.<MAIL_BASE_DOMAIN>`.
+   */
+  BASE_DOMAIN_APP: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   /** Directory for raw messages and other blobs. */
   BLOB_DIR: z.string().min(1).default('./data/blobs'),
   /** Largest message accepted, in bytes (default 25 MiB). */

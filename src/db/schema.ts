@@ -20,12 +20,17 @@ export const appStatus = pgEnum('app_status', ['active', 'suspended'])
 /** A tenant: one of Batu's applications using the mail service. */
 export const apps = pgTable('apps', {
   id: uuid('id').primaryKey().defaultRandom(),
-  /** DNS-safe, immutable. The app's mail domain is `<slug>.<MAIL_BASE_DOMAIN>`. */
+  /**
+   * DNS-safe, immutable. The app's mail domain is `<slug>.<MAIL_BASE_DOMAIN>` (`<MAIL_BASE_DOMAIN>`
+   * itself for the BASE_DOMAIN_APP app).
+   */
   slug: text('slug').notNull().unique(),
   name: text('name').notNull(),
-  /** Primary mail domain, fixed at creation. */
+  /** Primary mail domain. Follows MAIL_BASE_DOMAIN: realigned on startup (`AppService.reconcileDomains`). */
   mailDomain: text('mail_domain').notNull().unique(),
   status: appStatus('status').notNull().default('active'),
+  /** May open and send from `<local>@<MAIL_BASE_DOMAIN>` addresses (granted by an admin). */
+  baseDomainAccess: boolean('base_domain_access').notNull().default(false),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
   /**

@@ -1,11 +1,11 @@
 import { and, asc, eq, gt } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type App, type MailAccount, mailAccounts } from '../db/schema.js'
+import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
 import { RESERVED_LOCAL_PARTS } from '../lib/local-part.js'
 import { hashPassword } from '../lib/password.js'
-import { appForDomain, assertOwnAddress } from './domains.js'
+import { appForDomain, assertOwnAddress, mayUseBaseDomain } from './domains.js'
 import type { MessageStore } from './messages.js'
 
 const PG_UNIQUE_VIOLATION = '23505'
@@ -160,11 +160,13 @@ export async function findForDelivery(
   const localPart = address.slice(0, at).split('+')[0] ?? ''
   const app = await appForDomain(db, domain)
   if (!app) return 'unknown-domain'
-  const [account] = await db
-    .select()
+  const [row] = await db
+    .select({ account: mailAccounts, app: apps })
     .from(mailAccounts)
-    .where(and(eq(mailAccounts.appId, app.id), eq(mailAccounts.address, `${localPart}@${domain}`)))
-  if (account) return { account, app }
+    .innerJoin(apps, eq(mailAccounts.appId, apps.id))
+    .where(eq(mailAccounts.address, `${localPart}@${domain}`))
+  // The base domain is shared: accounts of other apps with base_domain_access live on it too.
+  if (row && (row.app.id === app.id || mayUseBaseDomain(row.app, domain))) return row
   if (opts.operatorMailbox && RESERVED_LOCAL_PARTS.has(localPart)) {
     const target = opts.operatorMailbox.toLowerCase()
     // The operator mailbox itself is never a reserved address, so this cannot loop.
