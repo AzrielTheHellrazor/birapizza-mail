@@ -56,6 +56,11 @@ const ConfigSchema = z.object({
   /** Key for SRS bounce addresses of forwarded mail. Unset: derived from ADMIN_TOKEN. */
   SRS_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
   /** Most forwarding addresses per account. */
+  /**
+   * Existing local account that receives postmaster@, abuse@, hostmaster@ and mailer-daemon@
+   * of every served domain (RFC 2142). Unset: those addresses are refused.
+   */
+  OPERATOR_MAILBOX: z.preprocess((v) => (v === '' ? undefined : v), z.email().optional()),
   FORWARD_MAX_TARGETS: z.coerce.number().int().min(0).max(50).default(5),
   /** Public base URL of this API (unsubscribe links). Default: https://api.<MAIL_BASE_DOMAIN> */
   PUBLIC_API_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
