@@ -225,6 +225,29 @@ describe('blocklist monitor', () => {
     ])
   })
 
+  it('does not call a check with failed queries clean', async () => {
+    const logs: string[] = []
+    const logger = {
+      ...silentLogger,
+      info: (m: string) => logs.push(m),
+      warn: (m: string) => logs.push(m),
+    }
+    const m = new BlocklistMonitor(
+      {
+        ips: ['1.2.3.4'],
+        domains: [],
+        resolve4: async () => {
+          throw Object.assign(new Error('servfail'), { code: 'ESERVFAIL' })
+        },
+      },
+      new Alerts(),
+      logger,
+    )
+    expect(await m.check()).toEqual([])
+    expect(logs).toContain('blocklist check incomplete')
+    expect(logs).not.toContain('blocklist check clean')
+  })
+
   it('skips Spamhaus without a DQS key', () => {
     const m = new BlocklistMonitor(
       { ips: ['1.2.3.4'], domains: ['x.test'] },
