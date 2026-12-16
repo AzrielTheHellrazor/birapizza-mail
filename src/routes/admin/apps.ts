@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Db } from '../../db/client.js'
 import { baseDomain } from '../../lib/base-domain.js'
+import { featurePatchSchema } from '../../lib/features.js'
 import { appSlugSchema } from '../../lib/slug.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import { dkimTxt, signingKey } from '../../outbound/dkim.js'
@@ -9,13 +10,23 @@ import { type AppService, serializeApp, serializeKey } from '../../services/apps
 import type { AppEnv } from '../../types.js'
 
 const nameSchema = z.string().trim().min(1).max(100)
-const CreateAppBody = z.object({ slug: appSlugSchema, name: nameSchema })
+const maxAccountsSchema = z.number().int().min(0).max(1_000_000).nullable()
+const dailyLimitSchema = z.number().int().min(0).max(1_000_000)
+const CreateAppBody = z.object({
+  slug: appSlugSchema,
+  name: nameSchema,
+  features: featurePatchSchema.optional(),
+  max_accounts: maxAccountsSchema.optional(),
+  daily_send_limit: dailyLimitSchema.optional(),
+})
 const UpdateAppBody = z
   .object({
     name: nameSchema.optional(),
     status: z.enum(['active', 'suspended']).optional(),
-    daily_send_limit: z.number().int().min(0).max(1_000_000).optional(),
+    daily_send_limit: dailyLimitSchema.optional(),
     base_domain_access: z.boolean().optional(),
+    features: featurePatchSchema.optional(),
+    max_accounts: maxAccountsSchema.optional(),
   })
   .refine((b) => Object.values(b).some((v) => v !== undefined), 'nothing to update')
 const CreateKeyBody = z.object({ name: nameSchema })
@@ -28,7 +39,14 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
   return new Hono<AppEnv>()
     .post('/', async (c) => {
       const body = await parseBody(c, CreateAppBody)
-      return c.json({ app: serializeApp(await apps.create(body)) }, 201)
+      const app = await apps.create({
+        slug: body.slug,
+        name: body.name,
+        features: body.features,
+        maxAccounts: body.max_accounts,
+        dailySendLimit: body.daily_send_limit,
+      })
+      return c.json({ app: serializeApp(app) }, 201)
     })
     .get('/', async (c) => c.json({ apps: (await apps.list()).map(serializeApp) }))
     .get('/:id', async (c) => c.json({ app: serializeApp(await apps.get(id(c.req.param('id')))) }))
@@ -39,6 +57,8 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
         status: body.status,
         dailySendLimit: body.daily_send_limit,
         baseDomainAccess: body.base_domain_access,
+        features: body.features,
+        maxAccounts: body.max_accounts,
       })
       return c.json({ app: serializeApp(app) })
     })

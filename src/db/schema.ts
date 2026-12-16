@@ -31,6 +31,13 @@ export const apps = pgTable('apps', {
   status: appStatus('status').notNull().default('active'),
   /** May open and send from `<local>@<MAIL_BASE_DOMAIN>` addresses (granted by an admin). */
   baseDomainAccess: boolean('base_domain_access').notNull().default(false),
+  /**
+   * Explicit feature switches (`src/lib/features.ts`). A feature missing from the map is on;
+   * read it through `appFeatures()`.
+   */
+  features: jsonb('features').$type<Record<string, boolean>>().notNull().default({}),
+  /** Most mailbox accounts the app may hold; null = no limit. */
+  maxAccounts: integer('max_accounts'),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
   /**

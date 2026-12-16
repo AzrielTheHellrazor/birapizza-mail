@@ -191,6 +191,36 @@ async function pageApps() {
   )
 }
 
+const FEATURE_LABELS = {
+  mailboxes: 'Posta kutuları ve gelen posta',
+  mail_access: 'JMAP / IMAP / SMTP girişi',
+  forwarding: 'Yönlendirme',
+  invites: 'Davet kodları',
+  magic_links: 'Magic link',
+  templates: 'Şablonlar',
+  webhooks: "Webhook'lar",
+  custom_domains: 'Özel alan adları',
+}
+
+function featuresForm(a, reload) {
+  const boxes = Object.keys(FEATURE_LABELS).map((f) => {
+    const box = h('input', { type: 'checkbox', name: f })
+    box.checked = a.features[f] !== false
+    return box
+  })
+  const max = h('input', { type: 'number', min: 0, placeholder: 'sınırsız', value: a.max_accounts ?? '' })
+  return h('form', { class: 'card', onsubmit: async (e) => {
+    e.preventDefault()
+    const features = Object.fromEntries(boxes.map((b) => [b.name, b.checked]))
+    await api('PATCH', '/apps/' + a.id, { features, max_accounts: max.value === '' ? null : Number(max.value) })
+    toast('Özellikler kaydedildi'); reload()
+  } },
+    h('h2', {}, 'Özellikler ve limitler'),
+    h('div', { class: 'row' }, ...boxes.map((b) => h('label', { class: 'row' }, b, ' ' + FEATURE_LABELS[b.name]))),
+    h('div', { class: 'row' }, h('label', {}, 'En fazla hesap', max), h('button', {}, 'Kaydet')),
+  )
+}
+
 async function pageApp(id) {
   const [{ app: a }, { api_keys: keys }, { records }] = await Promise.all([
     api('GET', '/apps/' + id), api('GET', '/apps/' + id + '/keys'), api('GET', '/apps/' + id + '/dns'),
@@ -219,6 +249,7 @@ async function pageApp(id) {
       h('a', { href: '#/outbound?app_id=' + id }, 'Giden'),
       h('a', { href: '#/logs?app_id=' + id }, 'Loglar'),
     ),
+    featuresForm(a, reload),
     h('h2', {}, 'API anahtarları'),
     h('form', { class: 'filters', onsubmit: async (e) => {
       e.preventDefault()
@@ -407,8 +438,13 @@ const showSecret = (label, value, boxId) => {
 }
 
 async function appSections(id, a) {
+  // Sections of disabled features are left out: their routes answer 403.
+  const on = (f) => a.features[f] !== false
+  const empty = (k) => Promise.resolve({ [k]: [] })
   const [{ accounts }, { domains }, { webhooks }] = await Promise.all([
-    appApi(id, 'GET', '/accounts?limit=200'), appApi(id, 'GET', '/domains'), appApi(id, 'GET', '/webhooks'),
+    on('mailboxes') ? appApi(id, 'GET', '/accounts?limit=200') : empty('accounts'),
+    on('custom_domains') ? appApi(id, 'GET', '/domains') : empty('domains'),
+    on('webhooks') ? appApi(id, 'GET', '/webhooks') : empty('webhooks'),
   ])
   const reload = () => pageApp(id)
 
@@ -479,7 +515,11 @@ async function appSections(id, a) {
           h('button', { class: 'danger', onclick: async () => { if (!confirm(w.url + ' silinsin mi?')) return; await appApi(id, 'DELETE', '/webhooks/' + w.id); reload() } }, 'Sil')))))
       : h('p', { class: 'muted' }, 'Webhook yok.'),
   ]
-  return [...accountsSection, ...domainsSection, ...webhooksSection]
+  return [
+    ...(on('mailboxes') ? accountsSection : []),
+    ...(on('custom_domains') ? domainsSection : []),
+    ...(on('webhooks') ? webhooksSection : []),
+  ]
 }
 
 async function pageDomain(appId, domainId) {

@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { ApiError } from '../../lib/errors.js'
+import { requireFeature } from '../../lib/features.js'
 import { localPartSchema, passwordSchema } from '../../lib/local-part.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import { serializeAccount } from '../../services/accounts.js'
@@ -31,6 +32,7 @@ const IdParam = z.uuid()
 export function v1InviteRoutes(invites: InviteService) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
   return new Hono<AppEnv>()
+    .use(requireFeature('invites'))
     .post('/', async (c) => {
       const body = await parseBody(c, CreateBody)
       const expiresAt = body.expires_at ? new Date(body.expires_at) : null

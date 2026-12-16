@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { assertFeature, requireFeature } from '../../lib/features.js'
 import { localPartSchema, passwordSchema } from '../../lib/local-part.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import { type AccountService, serializeAccount } from '../../services/accounts.js'
@@ -50,6 +51,7 @@ export function v1AccountRoutes(
   const UpdateBody = updateBody(opts.maxForwardTargets ?? 5)
 
   return new Hono<AppEnv>()
+    .use(requireFeature('mailboxes'))
     .post('/', async (c) => {
       const body = await parseBody(c, CreateBody)
       const { account, generatedPassword } = await accounts.create(c.get('app'), {
@@ -80,6 +82,7 @@ export function v1AccountRoutes(
     )
     .patch('/:id', async (c) => {
       const body = await parseBody(c, UpdateBody)
+      if (body.forwarding) assertFeature(c.get('app'), 'forwarding')
       const account = await accounts.update(c.get('app'), id(c.req.param('id')), {
         displayName: body.display_name,
         password: body.password,

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { App } from '../db/schema.js'
+import { assertFeature } from '../lib/features.js'
 import { LANGUAGES, type Language, render, TemplateError } from './index.js'
 
 const TemplateRef = z.object({
@@ -44,14 +46,25 @@ export function expandTemplate(raw: unknown, appName: string, ctx: z.RefinementC
   }
 }
 
-/** `schema` with templates expanded first; for arrays, each entry. */
-export function withTemplates<T extends z.ZodType>(schema: T, appName: string, array = false) {
+/**
+ * `schema` with templates expanded first; for arrays, each entry. A template in the request of
+ * an app without the `templates` feature throws 403 `feature_disabled`.
+ */
+export function withTemplates<T extends z.ZodType>(
+  schema: T,
+  app: Pick<App, 'name' | 'features'>,
+  array = false,
+) {
+  const expand = (item: unknown, ctx: z.RefinementCtx) => {
+    if (typeof item === 'object' && item !== null && 'template' in item) {
+      assertFeature(app, 'templates')
+    }
+    return expandTemplate(item, app.name, ctx)
+  }
   return z
     .unknown()
     .transform((raw, ctx) =>
-      array && Array.isArray(raw)
-        ? raw.map((item) => expandTemplate(item, appName, ctx))
-        : expandTemplate(raw, appName, ctx),
+      array && Array.isArray(raw) ? raw.map((item) => expand(item, ctx)) : expand(raw, ctx),
     )
     .pipe(schema)
 }

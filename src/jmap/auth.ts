@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
 import { sha256Hex } from '../lib/crypto.js'
+import { hasFeature } from '../lib/features.js'
 import { verifyPassword } from '../lib/password.js'
 
 /** Successful logins are remembered briefly: scrypt costs ~50 ms and clients send credentials on every call. */
@@ -74,7 +75,14 @@ export class AccountAuthenticator {
       return { ok: false, reason: 'invalid' }
     }
     this.failures.delete(address)
-    if (row.app.status !== 'active') return { ok: false, reason: 'suspended' }
+    // Logins of an app without mailbox access are refused like a suspended app.
+    if (
+      row.app.status !== 'active' ||
+      !hasFeature(row.app, 'mailboxes') ||
+      !hasFeature(row.app, 'mail_access')
+    ) {
+      return { ok: false, reason: 'suspended' }
+    }
     return { ok: true, account: row.account, app: row.app }
   }
 }

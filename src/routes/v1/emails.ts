@@ -62,13 +62,13 @@ export function v1EmailRoutes(emails: EmailService, db: Db, maxMessageBytes: num
 
   return new Hono<AppEnv>()
     .post('/', limit, (c) =>
-      idempotent(c, withTemplates(sendEmailSchema, c.get('app').name), async (input) => {
+      idempotent(c, withTemplates(sendEmailSchema, c.get('app')), async (input) => {
         const message = await emails.send(c.get('app'), input)
         return { status: 200, body: { id: message.id } }
       }),
     )
     .post('/batch', limit, (c) =>
-      idempotent(c, withTemplates(batchEmailSchema, c.get('app').name, true), async (inputs) => {
+      idempotent(c, withTemplates(batchEmailSchema, c.get('app'), true), async (inputs) => {
         const sent = await emails.sendBatch(c.get('app'), inputs)
         return { status: 200, body: { data: sent.map((m) => ({ id: m.id })) } }
       }),
