@@ -31,8 +31,10 @@ export const LogQuerySchema = z.object({
 })
 export type LogQuery = z.infer<typeof LogQuerySchema>
 
-export async function queryLogs(db: Db, q: LogQuery) {
+/** `onlyApps` limits the result to these apps (a guest's own apps). */
+export async function queryLogs(db: Db, q: LogQuery, onlyApps?: string[]) {
   const where: SQL[] = []
+  if (onlyApps) where.push(onlyApps.length ? inArray(logEvents.appId, onlyApps) : sql`false`)
   if (q.level) where.push(inArray(logEvents.level, LOG_LEVELS.slice(LOG_LEVELS.indexOf(q.level))))
   if (q.category) where.push(inArray(logEvents.category, q.category))
   if (q.app_id) where.push(eq(logEvents.appId, q.app_id))

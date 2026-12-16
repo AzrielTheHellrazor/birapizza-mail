@@ -119,7 +119,7 @@ Release 3 ile canlıda.
 
 - **Release 3 canlıda** (`main` = `cc3b57a`, 16 Aralık 08:23Z): F1-F10, IMAP/submission, TLS
   yenileme, geçiş compose'u, Bulwark JMAP düzeltmeleri, yönetim paneli 2. kısım.
-  Panel: `https://api.mail.bira.pizza/admin/ui`.
+  Panel: `https://api.mail.bira.pizza/console` (admin ve davetli misafirler).
 - **`dev`'de, sonraki sürümü bekleyen:** `OPERATOR_MAILBOX` yönlendirmesi (#40), karaliste
   logunda yanlış "temiz" kaydı düzeltmesi (#41).
 - **MX hâlâ Stalwart'ta.** Servisin gelen SMTP'si ve IMAP/submission portları sunucuda kapalı;

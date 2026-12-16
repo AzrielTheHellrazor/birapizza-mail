@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { AdminSessions } from './admin/session.js'
+import { AdminSessions, GuestSessions } from './admin/session.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { setBaseDomain } from './lib/base-domain.js'
@@ -15,8 +15,11 @@ import { adminAppRoutes } from './routes/admin/apps.js'
 import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { adminLogRoutes } from './routes/admin/logs.js'
 import { adminOverviewRoutes } from './routes/admin/overview.js'
+import { adminPassRoutes } from './routes/admin/passes.js'
 import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
+import { consoleRoutes, type LoginLinks } from './routes/console.js'
+import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
@@ -37,6 +40,7 @@ import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
 import { MagicLinkService } from './services/magic-links.js'
 import { MessageStore } from './services/messages.js'
+import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
@@ -119,7 +123,58 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   // The panel's pages and login are public; everything else under /admin needs the token
   // or a panel session.
   const adminSessions = new AdminSessions(config.ADMIN_TOKEN)
-  app.route('/admin/ui', adminUiRoutes(config.ADMIN_TOKEN, adminSessions, logger))
+  const guestSessions = new GuestSessions(config.ADMIN_TOKEN)
+  const passes = new PassService(db)
+  const magicLinks = new MagicLinkService(db, emails, queue)
+  // Guests' login links are magic links of the base domain app (`bira`).
+  const loginApp = async () => {
+    const slug = config.BASE_DOMAIN_APP
+    const found = slug ? (await apps.list()).find((a) => a.slug === slug) : undefined
+    if (!found) throw new Error('BASE_DOMAIN_APP is not set or has no app: cannot mail login links')
+    return found
+  }
+  const loginLinks: LoginLinks = {
+    async send(email) {
+      await magicLinks.create(await loginApp(), {
+        email,
+        redirectUrl: `${publicApiUrl}/console/login/verify`,
+      })
+    },
+    async verify(token) {
+      return (await magicLinks.verify(await loginApp(), token)).email
+    },
+  }
+  app.route('/admin/ui', adminUiRoutes())
+  app.route(
+    '/console/api',
+    consoleApiRoutes({
+      db,
+      guestSessions,
+      passes,
+      apps,
+      setup,
+      addresses: baseAddresses,
+      mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      tenant: [
+        ['/accounts', accountRoutes],
+        ['/accounts', messageRoutes],
+        ['/domains', domainRoutes],
+        ['/webhooks', webhookRoutes],
+        ['/addresses', addressRoutes],
+      ],
+    }),
+  )
+  app.route(
+    '/console',
+    consoleRoutes({
+      adminToken: config.ADMIN_TOKEN,
+      adminSessions,
+      guestSessions,
+      passes,
+      loginLinks,
+      logger,
+    }),
+  )
   app.use('/admin/*', adminAuth(config.ADMIN_TOKEN, adminSessions))
   app.route(
     '/admin/apps',
@@ -139,6 +194,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
+  app.route('/admin/passes', adminPassRoutes(passes))
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin', adminOverviewRoutes(db))
@@ -156,7 +212,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/v1/invites', v1InviteRoutes(invites))
   app.route('/v1/templates', v1TemplateRoutes())
   app.route('/v1/domains', domainRoutes)
-  app.route('/v1/magic-links', v1MagicLinkRoutes(new MagicLinkService(db, emails, queue)))
+  app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
   app.route('/v1/addresses', addressRoutes)
 

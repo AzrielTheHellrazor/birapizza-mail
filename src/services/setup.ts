@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import type { App } from '../db/schema.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { ApiError, conflict } from '../lib/errors.js'
 import {
@@ -122,10 +121,7 @@ export class SetupService {
     },
   ) {}
 
-  async setupApp(
-    input: SetupInput,
-    opts: { ceilings?: SetupCeilings; onCreated?: (app: App) => Promise<void> } = {},
-  ) {
+  async setupApp(input: SetupInput, opts: { ceilings?: SetupCeilings; ownerPassId?: string } = {}) {
     const values = resolveSetupValues(input, opts.ceilings)
     const { apps, domains, addresses, webhooks } = this.deps
     if (!(await apps.slugAvailable(input.slug))) {
@@ -138,9 +134,9 @@ export class SetupService {
       maxAccounts: values.maxAccounts,
       dailySendLimit: values.dailySendLimit,
       baseDomainAccess: values.baseDomainAccess,
+      ownerPassId: opts.ownerPassId,
     })
     try {
-      await opts.onCreated?.(app)
       const held = []
       for (const local of new Set(input.base_addresses ?? [])) {
         held.push(await addresses.claim(app, local))

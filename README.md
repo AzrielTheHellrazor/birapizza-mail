@@ -470,9 +470,31 @@ kaynak), UIDPLUS, MOVE, NAMESPACE, ID, UNSELECT, CHILDREN, SPECIAL-USE. Klasör 
 - EXPUNGE, mesajı yalnızca o klasörden çıkarır; hiçbir klasörde kalmayan mesaj silinir.
 - SEARCH: bayraklar, tarih, boyut, adres, konu, başlık, gövde/metin, UID, NOT/OR.
 
+## Geliştirici davetleri (pass) ve misafirler
+
+Admin, panelin "Geliştirici davetleri" ekranından (`/admin/passes`) davet üretir: en fazla uygulama
+sayısı, izin verilen özellikler, uygulama başına günlük limit ve hesap tavanı, `@<ana alan adı>`
+adres izni, son geçerlilik tarihi ve not. Kod (`BIRA-XXXX-XXXX-XXXX-XXXX`) yalnız oluştururken bir
+kez gösterilir, veritabanında özeti tutulur.
+
+Misafir `/console/login`'de kodu ve e-postasını girer; kod o e-postaya bağlanır ve bir daha kodla
+girilemez. Sonraki girişlerde e-postasına giriş bağlantısı gider (`BASE_DOMAIN_APP` uygulamasının magic
+link'i, 15 dakika geçerli, tek kullanımlık). Bu bağlantılar için giden posta açık olmalı.
+
+Misafir panelde yalnız kendi uygulamalarını görür (`/console/api/*`): kurulum sihirbazı, API
+anahtarları, hesaplar, alan adları, webhook'lar, adresler ve kendi uygulamalarının logları. Her değer
+davetin tavanı içinde seçilir, aşan istek `422 over_limit` döner; uygulama sayısı dolunca
+`403 app_limit_reached`.
+
+Davet düzenlenince tavanın üstündeki uygulama değerleri tavana çekilir. Davet askıya alınır, iptal
+edilir ya da süresi dolarsa (10 dakikada bir kontrol) uygulamaları askıya alınır (anahtarlar 403,
+gönderim durur, veri kalır) ve misafir oturumu biter. Davet yeniden açılınca yalnız davet yüzünden
+askıya alınan uygulamalar açılır.
+
 ## Admin paneli ve loglar
 
-Panel: `https://api.mail.bira.pizza/admin/ui`. Giriş `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
+Panel: `https://api.mail.bira.pizza/console` (eski `/admin/ui` buraya yönlenir). Admin ve misafirler
+aynı paneli kullanır, ekranlar role göre değişir. Admin girişi `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
 HttpOnly ve SameSite=Strict bir oturum çerezi verilir; token'ın kendisi çerezde tutulmaz. Token
 değişince tüm oturumlar düşer. Aynı IP'den 15 dakikada 10 hatalı denemeden sonra giriş kilitlenir.
 

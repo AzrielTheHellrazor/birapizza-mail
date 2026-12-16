@@ -17,6 +17,44 @@ import {
 
 export const appStatus = pgEnum('app_status', ['active', 'suspended'])
 
+export const passStatus = pgEnum('pass_status', ['active', 'suspended', 'revoked'])
+
+/**
+ * A developer invite ("Geliştirici daveti"): lets a guest open apps of their own in the console,
+ * within the ceilings set here. The code is bound to the guest's email on first login; later
+ * logins go by magic link to that email.
+ */
+export const passes = pgTable('passes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** SHA-256 of the code; the code is shown once. */
+  codeHash: text('code_hash').notNull().unique(),
+  /** First characters of the code, to tell passes apart in lists. */
+  codeHint: text('code_hint').notNull(),
+  note: text('note'),
+  /** Set on the first login; lowercase. */
+  email: text('email').unique(),
+  boundAt: timestamp('bound_at', { withTimezone: true }),
+  /** 1 = single-app pass. */
+  maxApps: integer('max_apps').notNull().default(1),
+  /** Features the guest may turn on in their apps (missing = not allowed). */
+  features: jsonb('features').$type<Record<string, boolean>>().notNull().default({}),
+  maxDailySendLimit: integer('max_daily_send_limit').notNull().default(200),
+  /** Per app; null = no ceiling. */
+  maxAccounts: integer('max_accounts'),
+  /** May hold `<local>@<MAIL_BASE_DOMAIN>` send addresses. */
+  baseDomainAccess: boolean('base_domain_access').notNull().default(false),
+  status: passStatus('status').notNull().default('active'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => sql`now()`),
+})
+
+export type Pass = typeof passes.$inferSelect
+
 /** A tenant: one of Batu's applications using the mail service. */
 export const apps = pgTable('apps', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -38,6 +76,10 @@ export const apps = pgTable('apps', {
   features: jsonb('features').$type<Record<string, boolean>>().notNull().default({}),
   /** Most mailbox accounts the app may hold; null = no limit. */
   maxAccounts: integer('max_accounts'),
+  /** The guest pass the app was opened with; null = the admin's. */
+  ownerPassId: uuid('owner_pass_id').references(() => passes.id, { onDelete: 'restrict' }),
+  /** Suspended because its pass was suspended, revoked or expired (undone with the pass). */
+  suspendedByPass: boolean('suspended_by_pass').notNull().default(false),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
   /**
