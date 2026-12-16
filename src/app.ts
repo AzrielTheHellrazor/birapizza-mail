@@ -1,11 +1,13 @@
 import { createHmac } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { z } from 'zod'
 import { AdminSessions } from './admin/session.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { ApiError } from './lib/errors.js'
 import type { Logger } from './lib/logger.js'
+import { parseWith } from './lib/validation.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
@@ -83,6 +85,21 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
     return c.json({ status: 'ok' })
   })
 
+  // Tenant routers, shared by the API (/v1, as the API key's app) and the admin panel
+  // (/admin/apps/:appId/v1, as any app).
+  const accountRoutes = v1AccountRoutes(accounts, {
+    maxForwardTargets: config.FORWARD_MAX_TARGETS,
+  })
+  const messageRoutes = v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES)
+  const domainRoutes = v1DomainRoutes(
+    new DomainService(db, {
+      mailBaseDomain: config.MAIL_BASE_DOMAIN,
+      mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      resolver,
+    }),
+  )
+  const webhookRoutes = v1WebhookRoutes(new WebhookService(db))
+
   // The panel's pages and login are public; everything else under /admin needs the token
   // or a panel session.
   const adminSessions = new AdminSessions(config.ADMIN_TOKEN)
@@ -92,6 +109,17 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
     '/admin/apps',
     adminAppRoutes(apps, db, config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN),
   )
+
+  // The admin acts as one app on its accounts, mail, domains and webhooks, through the same
+  // tenant-scoped routes as the API.
+  app.use('/admin/apps/:appId/v1/*', async (c, next) => {
+    c.set('app', await apps.get(parseWith(z.uuid(), c.req.param('appId'))))
+    await next()
+  })
+  app.route('/admin/apps/:appId/v1/accounts', accountRoutes)
+  app.route('/admin/apps/:appId/v1/accounts', messageRoutes)
+  app.route('/admin/apps/:appId/v1/domains', domainRoutes)
+  app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
 
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
@@ -104,26 +132,14 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   app.route('/v1/signup', v1SignupRoutes(invites))
   app.use('/v1/*', appAuth(apps))
   app.route('/v1/app', v1AppRoutes())
-  app.route(
-    '/v1/accounts',
-    v1AccountRoutes(accounts, { maxForwardTargets: config.FORWARD_MAX_TARGETS }),
-  )
-  app.route('/v1/accounts', v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES))
+  app.route('/v1/accounts', accountRoutes)
+  app.route('/v1/accounts', messageRoutes)
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
   app.route('/v1/invites', v1InviteRoutes(invites))
   app.route('/v1/templates', v1TemplateRoutes())
-  app.route(
-    '/v1/domains',
-    v1DomainRoutes(
-      new DomainService(db, {
-        mailBaseDomain: config.MAIL_BASE_DOMAIN,
-        mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
-        resolver,
-      }),
-    ),
-  )
+  app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(new MagicLinkService(db, emails, queue)))
-  app.route('/v1/webhooks', v1WebhookRoutes(new WebhookService(db)))
+  app.route('/v1/webhooks', webhookRoutes)
 
   const jmap = jmapRoutes({
     db,
