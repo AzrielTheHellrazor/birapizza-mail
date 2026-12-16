@@ -9,6 +9,7 @@ import { setBaseDomain } from './lib/base-domain.js'
 import { ApiError } from './lib/errors.js'
 import type { Logger } from './lib/logger.js'
 import { parseWith } from './lib/validation.js'
+import { mcpRoutes } from './mcp/server.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
@@ -40,6 +41,7 @@ import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
 import { MagicLinkService } from './services/magic-links.js'
 import { MessageStore } from './services/messages.js'
+import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
 import { WebhookService } from './services/webhooks.js'
@@ -125,6 +127,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   const adminSessions = new AdminSessions(config.ADMIN_TOKEN)
   const guestSessions = new GuestSessions(config.ADMIN_TOKEN)
   const passes = new PassService(db)
+  const passTokens = new PassTokenService(db)
   const magicLinks = new MagicLinkService(db, emails, queue)
   // Guests' login links are magic links of the base domain app (`bira`).
   const loginApp = async () => {
@@ -146,6 +149,18 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   }
   app.route('/admin/ui', adminUiRoutes())
   app.route(
+    '/mcp',
+    mcpRoutes({
+      adminToken: config.ADMIN_TOKEN,
+      apps,
+      passTokens,
+      guestSessions,
+      fetchApi: (req) => Promise.resolve(app.fetch(req)),
+      apiUrl: publicApiUrl,
+      logger,
+    }),
+  )
+  app.route(
     '/console/api',
     consoleApiRoutes({
       db,
@@ -154,6 +169,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
       apps,
       setup,
       addresses: baseAddresses,
+      passTokens,
       mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
       tenant: [
         ['/accounts', accountRoutes],

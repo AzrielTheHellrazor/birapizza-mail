@@ -52,6 +52,7 @@ export const PANEL_HTML = `<!doctype html>
     <a href="#/suppressions" data-admin>Engel listesi</a>
     <a href="#/passes" data-admin>Geliştirici davetleri</a>
     <a href="#/logs">Loglar</a>
+    <a href="#/mcp">MCP</a>
   </nav>
   <form method="post" action="/console/logout"><button class="link">Çıkış</button></form>
 </header>
@@ -995,6 +996,47 @@ async function pagePass(id) {
   )
 }
 
+// ---------------------------------------------------------------- MCP
+
+async function pageMcp() {
+  const url = location.origin + '/mcp'
+  const parts = [
+    h('h1', {}, 'MCP (yapay zekâ istemcileri)'),
+    h('p', { class: 'muted' }, 'Claude Code, Cursor gibi istemciler bu adrese Bearer anahtarla bağlanır. Araçlar panelin yapabildiği işlerle sınırlıdır.'),
+    copyBox('MCP adresi', url),
+  ]
+  if (isAdmin()) {
+    parts.push(
+      h('p', {}, 'Yönetici olarak ADMIN_TOKEN ile bağlan. Bir uygulamanın koduna ait işler için o uygulamanın API anahtarını kullan.'),
+      copyBox('Claude Code', 'claude mcp add --transport http biramail-admin ' + url + ' --header "Authorization: Bearer $BIRAMAIL_ADMIN_TOKEN"'),
+    )
+    $main.replaceChildren(...parts)
+    return
+  }
+  const { tokens } = await api('GET', '/tokens')
+  const name = h('input', { placeholder: 'Örn. claude-code', required: true })
+  const out = h('div')
+  parts.push(
+    h('h2', {}, 'Anahtarlar'),
+    h('form', { class: 'filters', onsubmit: async (e) => {
+      e.preventDefault()
+      const r = await api('POST', '/tokens', { name: name.value.trim() })
+      await pageMcp()
+      document.getElementById('mcp-new').replaceChildren(
+        h('div', { class: 'secret' }, 'Anahtar yalnız şimdi gösterilir.'),
+        copyBox('Claude Code', 'claude mcp add --transport http biramail ' + url + ' --header "Authorization: Bearer ' + r.token.token + '"'))
+    } }, h('label', {}, 'Yeni anahtar', name), h('button', {}, 'Oluştur')),
+    h('div', { id: 'mcp-new' }, out),
+    tokens.length
+      ? table(['Ad', 'Önek', 'Son kullanım', 'Durum', ''], tokens.map((k) => h('tr', {},
+        h('td', {}, k.name), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
+        h('td', {}, k.revoked_at ? badge('iptal', 's-canceled') : badge('aktif', 's-active')),
+        h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + ' iptal edilsin mi?')) return; await api('DELETE', '/tokens/' + k.id); pageMcp() } }, 'İptal et')))))
+      : h('p', { class: 'muted' }, 'Henüz anahtar yok.'),
+  )
+  $main.replaceChildren(...parts)
+}
+
 // ---------------------------------------------------------------- router
 
 async function route() {
@@ -1010,7 +1052,8 @@ async function route() {
   const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes']
   if (!isAdmin() && adminOnly.includes(parts[0] || '') && !(parts[0] === 'apps')) { location.hash = '#/apps'; return }
   try {
-    if (parts[0] === 'passes' && parts[1]) await pagePass(parts[1])
+    if (parts[0] === 'mcp') await pageMcp()
+    else if (parts[0] === 'passes' && parts[1]) await pagePass(parts[1])
     else if (parts[0] === 'passes') await pagePasses()
     else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[4] === 'messages' && parts[5]) await pageMessage(parts[1], parts[3], parts[5])
     else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[3]) await pageAccount(parts[1], parts[3], params)

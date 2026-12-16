@@ -470,6 +470,25 @@ kaynak), UIDPLUS, MOVE, NAMESPACE, ID, UNSELECT, CHILDREN, SPECIAL-USE. Klasör 
 - EXPUNGE, mesajı yalnızca o klasörden çıkarır; hiçbir klasörde kalmayan mesaj silinir.
 - SEARCH: bayraklar, tarih, boyut, adres, konu, başlık, gövde/metin, UID, NOT/OR.
 
+## MCP sunucusu (`/mcp`)
+
+`https://api.mail.bira.pizza/mcp` yapay zekâ istemcileri için uzak bir MCP sunucusudur (Streamable
+HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları belirler:
+
+| Anahtar | Kapsam | Araçlar (örnek) |
+| --- | --- | --- |
+| `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
+| `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
+| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler |
+
+Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
+araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,
+`add_email_to_project` yönlendirmesi bir projeye mail eklemeyi adım adım anlatır.
+
+```bash
+claude mcp add --transport http biramail https://api.mail.bira.pizza/mcp --header "Authorization: Bearer <anahtar>"
+```
+
 ## Geliştirici davetleri (pass) ve misafirler
 
 Admin, panelin "Geliştirici davetleri" ekranından (`/admin/passes`) davet üretir: en fazla uygulama

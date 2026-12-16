@@ -667,3 +667,26 @@ export const baseAddresses = pgTable(
 )
 
 export type BaseAddress = typeof baseAddresses.$inferSelect
+
+/**
+ * Bearer tokens a guest makes in the console for MCP clients (`bmg_<id>_<secret>`). They act as
+ * the guest, so they stop working when the pass is not usable. Only a hash is stored.
+ */
+export const passTokens = pgTable(
+  'pass_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    passId: uuid('pass_id')
+      .notNull()
+      .references(() => passes.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    prefix: text('prefix').notNull().unique(),
+    keyHash: text('key_hash').notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('pass_tokens_pass_id_idx').on(t.passId)],
+)
+
+export type PassToken = typeof passTokens.$inferSelect
