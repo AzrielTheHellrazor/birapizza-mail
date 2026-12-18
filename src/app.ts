@@ -198,6 +198,8 @@ export function createApp({
       return (await magicLinks.verify(await loginApp(), token)).email
     },
   }
+  // The bare host (mail.<domain>, the API host) opens the panel.
+  app.get('/', (c) => c.redirect('/console', 302))
   app.route('/admin/ui', adminUiRoutes())
   // OAuth for MCP clients (claude.ai custom connectors): discovery, register, token, consent.
   const oauthUrls = { issuer: publicApiUrl, resource: `${publicApiUrl}/mcp` }
