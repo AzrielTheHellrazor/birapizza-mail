@@ -248,11 +248,32 @@ export const messageMailboxes = pgTable(
       .references(() => mailboxes.id, { onDelete: 'cascade' }),
     /** IMAP UID within the mailbox. Always set by a database trigger from `uid_next`. */
     uid: integer('uid').notNull().default(0),
+    /**
+     * IMAP CONDSTORE mod-sequence (RFC 7162). Set by triggers from `imap_modseq_seq` when the
+     * message enters the mailbox and whenever its keywords change.
+     */
+    modseq: bigint('modseq', { mode: 'number' }).notNull().default(1),
   },
   (t) => [
     primaryKey({ columns: [t.messageId, t.mailboxId] }),
     index().on(t.mailboxId),
     uniqueIndex('message_mailboxes_mailbox_uid_unique').on(t.mailboxId, t.uid),
+  ],
+)
+
+/** UIDs removed from a mailbox, with the mod-sequence of the removal (QRESYNC VANISHED). */
+export const imapExpunged = pgTable(
+  'imap_expunged',
+  {
+    mailboxId: uuid('mailbox_id')
+      .notNull()
+      .references(() => mailboxes.id, { onDelete: 'cascade' }),
+    uid: integer('uid').notNull(),
+    modseq: bigint('modseq', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.mailboxId, t.uid] }),
+    index('imap_expunged_mailbox_modseq').on(t.mailboxId, t.modseq),
   ],
 )
 
