@@ -16,6 +16,8 @@ export async function sendSecret(
     to: string
     rendered: Pick<Rendered, 'subject'> & Partial<Omit<Rendered, 'subject'>>
     category: string
+    /** Delivery TTL in seconds (a sign-in link that arrives after it expired is useless). */
+    ttlSeconds?: number
   },
 ): Promise<OutboundMessage> {
   const built = await emails.build(
@@ -27,6 +29,9 @@ export async function sendSecret(
       text: opts.rendered.text,
       html: opts.rendered.html,
       tags: [{ name: 'category', value: opts.category }],
+      ...(opts.ttlSeconds
+        ? { ttl: Math.min(5 * 86_400, Math.max(60, Math.round(opts.ttlSeconds))) }
+        : {}),
     },
     false,
   )
@@ -36,6 +41,7 @@ export async function sendSecret(
     mailFrom: built.mailFrom,
     recipients: built.recipients,
     raw: built.raw,
+    expiresAt: built.expiresAt,
     summary: built.summary,
   })
   return message

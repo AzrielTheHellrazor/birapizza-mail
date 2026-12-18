@@ -49,6 +49,8 @@ export interface SendEmailOptions {
   headers?: Record<string, string>
   attachments?: Attachment[]
   tags?: Tag[]
+  /** Delivery TTL: seconds or `15m`, `2h`, `1d`. Undelivered recipients expire after it. */
+  ttl?: number | string
   /** ISO 8601 date or a Date, at most 30 days ahead. */
   scheduledAt?: string | Date
   /**
@@ -78,6 +80,7 @@ export interface Email {
   message_id: string | null
   created_at: string
   scheduled_at: string | null
+  expires_at?: string | null
   last_event: string | null
   recipients?: {
     address: string
@@ -191,6 +194,7 @@ function emailBody(o: SendEmailOptions | BatchEmailOptions) {
     headers: o.headers,
     tags: o.tags,
     unsubscribe: o.unsubscribe,
+    ttl: o.ttl,
     attachments: full.attachments?.map((a) => ({
       filename: a.filename,
       content: toBase64(a.content),

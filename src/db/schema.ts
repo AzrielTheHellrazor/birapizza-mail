@@ -343,6 +343,8 @@ export const outboundMessages = pgTable(
     /** Delivery does not start before this time (scheduled send). */
     scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
     canceledAt: timestamp('canceled_at', { withTimezone: true }),
+    /** Delivery TTL: recipients not delivered by then are dropped (`email.expired`). */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('outbound_messages_app_created_idx').on(t.appId, t.createdAt)],
@@ -354,6 +356,7 @@ export const recipientStatus = pgEnum('outbound_recipient_status', [
   'bounced',
   'suppressed',
   'canceled',
+  'expired',
 ])
 
 /** Delivery state per recipient (one SMTP transaction per message and destination domain). */
@@ -408,7 +411,10 @@ export const emailEvents = pgTable(
       .notNull()
       .references(() => outboundMessages.id, { onDelete: 'cascade' }),
     recipient: text('recipient').notNull(),
-    /** queued | scheduled | delivered | deferred | bounced | suppressed | canceled | complained */
+    /**
+     * queued | scheduled | delivered | deferred | bounced | suppressed | canceled | expired |
+     * complained
+     */
     type: text('type').notNull(),
     detail: text('detail'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

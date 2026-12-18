@@ -28,6 +28,8 @@ export interface EnqueueInput {
   raw: Buffer
   /** Delivery starts at this time instead of now. */
   scheduledAt?: Date | null
+  /** Delivery TTL: undelivered recipients are dropped at this time. */
+  expiresAt?: Date | null
   /** Summary stored for status queries (send API). */
   summary?: MessageSummary
 }
@@ -182,6 +184,7 @@ export class OutboundQueue {
           size: signed.length,
           messageIdHeader: parsed.messageIdHeader,
           scheduledAt,
+          expiresAt: input.expiresAt ?? null,
           ...input.summary,
         })
         .returning()

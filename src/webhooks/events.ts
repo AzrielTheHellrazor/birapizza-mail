@@ -20,6 +20,7 @@ export const WEBHOOK_EVENTS = [
   'email.bounced',
   'email.suppressed',
   'email.canceled',
+  'email.expired',
   'email.complained',
   'email.received',
 ] as const
@@ -34,6 +35,7 @@ const EVENT_FOR: Record<string, WebhookEvent> = {
   bounced: 'email.bounced',
   suppressed: 'email.suppressed',
   canceled: 'email.canceled',
+  expired: 'email.expired',
   complained: 'email.complained',
 }
 
