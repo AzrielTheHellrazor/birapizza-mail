@@ -1,0 +1,1897 @@
+openapi: 3.1.0
+info:
+  title: biramail API
+  version: 0.1.0
+  summary: Multi-tenant mail service with a Resend-compatible sending API.
+  description: |
+    biramail is a self-hosted mail server and HTTP API for your apps. Each app (tenant) gets its
+    own mail domain, API keys, mailboxes, webhooks and send limits, and cannot see other apps.
+
+    **Authentication.** Every request carries `Authorization: Bearer <token>`.
+    App endpoints (`/v1/...`) take an app API key (`bm_<8 chars>_<40 chars>`); admin endpoints
+    (`/admin/...`) take the server's `ADMIN_TOKEN`.
+
+    **Errors.** Every error has the shape `{ "error": { "code", "message", "details?" } }`.
+    `code` is stable and machine readable (`validation_error`, `not_found`, `feature_disabled`,
+    `daily_limit_reached`, ...). Validation errors list the bad fields in `details`
+    (`[{ "path", "message" }]`).
+
+    **Features.** An operator can switch features off per app. A call to a disabled feature
+    returns `403` with code `feature_disabled` and `details.feature`.
+
+    Replace `api.example.com` with your own server's API host.
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: https://api.example.com
+    description: Your biramail server
+  - url: http://localhost:3000
+    description: Local development
+security:
+  - appKey: []
+tags:
+  - name: Emails
+    description: Send transactional email (Resend-compatible) and follow its delivery.
+  - name: Templates
+    description: Built-in templates (verification code, magic link, notice, ...).
+  - name: Accounts
+    description: Mailboxes of the app (receive mail, IMAP/JMAP/POP3 login).
+  - name: Messages
+    description: Stored mail of an account.
+  - name: Account settings
+    description: Vacation auto-reply and inbound filter rules of an account.
+  - name: Webhooks
+    description: Signed event notifications (Standard Webhooks / Svix compatible).
+  - name: Domains
+    description: The app's own custom domains.
+  - name: Addresses
+    description: Send addresses on the shared base domain.
+  - name: Catch-all
+    description: Account that receives mail for unknown addresses of a domain.
+  - name: Invites
+    description: Invite codes that let people open an account themselves.
+  - name: Magic links
+    description: Passwordless sign-in links for the app's own users.
+  - name: App
+    description: The app the API key belongs to.
+  - name: Admin
+    description: Operator endpoints (ADMIN_TOKEN).
+  - name: Health
+    description: Liveness and readiness.
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+  /health/ready:
+    get:
+      operationId: getReadiness
+      tags: [Health]
+      summary: Readiness (database reachable)
+      security: []
+      responses:
+        "200": { description: Ready. }
+        "500": { description: The database is not reachable. }
+
+  /v1/app:
+    get:
+      operationId: getApp
+      tags: [App]
+      summary: Get the app of this API key
+      description: Handy for checking that an integration is configured correctly.
+      responses:
+        "200":
+          description: The app.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app: { $ref: "#/components/schemas/App" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/emails:
+    post:
+      operationId: sendEmail
+      tags: [Emails]
+      summary: Send an email
+      description: |
+        Same field names as Resend's `POST /emails`. The email is queued, DKIM-signed with the
+        sending domain's key and delivered directly to the recipients' MX servers.
+
+        - `from` must be an address of one of the app's domains (its primary domain, a verified
+          custom domain, or a base-domain address the app holds).
+        - At most 50 recipients in `to` + `cc` + `bcc`. Give `html`, `text`, or a `template`.
+        - The daily send limit counts recipients, not requests.
+        - If the sender is one of the app's accounts, a copy goes to that account's Sent mailbox.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendEmailRequest" }
+            examples:
+              html:
+                summary: HTML email
+                value:
+                  from: Shop <hello@shop.example.com>
+                  to: [customer@example.org]
+                  subject: Your order
+                  html: <p>Thanks for your order!</p>
+                  tags: [{ name: category, value: order }]
+              template:
+                summary: Built-in template
+                value:
+                  from: no-reply@shop.example.com
+                  to: customer@example.org
+                  template:
+                    name: verification_code
+                    variables: { code: "482913", expires_in_minutes: 10 }
+                    language: en
+      responses:
+        "200":
+          description: Queued (or scheduled).
+          headers:
+            Idempotent-Replayed:
+              description: "`true` when this response is a replay of an earlier request with the same Idempotency-Key."
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          {
+            description: "A request with the same Idempotency-Key is still running.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } },
+          }
+        "413": { description: Request body too large. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    get:
+      operationId: listEmails
+      tags: [Emails]
+      summary: List sent emails
+      description: Newest first. Pass `next_cursor` back as `cursor` for the next page.
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 20 },
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of emails.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, const: list }
+                  data: { type: array, items: { $ref: "#/components/schemas/Email" } }
+                  next_cursor: { type: [string, "null"] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/emails/batch:
+    post:
+      operationId: sendBatch
+      tags: [Emails]
+      summary: Send up to 100 emails
+      description: |
+        Like `POST /v1/emails` for many emails at once, without attachments and scheduling (same
+        rule as Resend). The daily limit is checked for the whole list up front: either every
+        email is accepted or none is.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 100
+              items: { $ref: "#/components/schemas/BatchEmail" }
+      responses:
+        "200":
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/emails/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getEmail
+      tags: [Emails]
+      summary: Get an email and its delivery status
+      responses:
+        "200":
+          description: The email, with per-recipient status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailWithRecipients" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: rescheduleEmail
+      tags: [Emails]
+      summary: Reschedule a scheduled email
+      description: Only before delivery started. A time in the past means "send now".
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheduled_at]
+              properties:
+                scheduled_at:
+                  {
+                    type: string,
+                    format: date-time,
+                    description: "ISO 8601 with offset, at most 30 days ahead.",
+                  }
+      responses:
+        "200":
+          description: The updated email.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailWithRecipients" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          {
+            description: "`not_scheduled`: delivery already started, or the email is not scheduled.",
+          }
+  /v1/emails/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: cancelEmail
+      tags: [Emails]
+      summary: Cancel a scheduled email
+      responses:
+        "200":
+          description: The canceled email (`last_event` is `canceled`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailWithRecipients" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          {
+            description: "`not_scheduled`: delivery already started, or the email is not scheduled.",
+          }
+
+  /v1/templates:
+    get:
+      operationId: listTemplates
+      tags: [Templates]
+      summary: List built-in templates
+      responses:
+        "200":
+          description: Templates and their variables.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { $ref: "#/components/schemas/TemplateName" }
+                        description: { type: string }
+                        languages: { type: array, items: { type: string, enum: [tr, en] } }
+                        variables:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              name: { type: string }
+                              required: { type: boolean }
+  /v1/templates/{name}/preview:
+    post:
+      operationId: previewTemplate
+      tags: [Templates]
+      summary: Render a template without sending
+      parameters:
+        - {
+            name: name,
+            in: path,
+            required: true,
+            schema: { $ref: "#/components/schemas/TemplateName" },
+          }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                variables: { type: object, additionalProperties: true }
+                language: { type: string, enum: [tr, en] }
+      responses:
+        "200":
+          description: The rendered email.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subject: { type: string }
+                  html: { type: string }
+                  text: { type: string }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v1/accounts:
+    post:
+      operationId: createAccount
+      tags: [Accounts]
+      summary: Create a mail account
+      description: |
+        Opens `<local_part>@<domain>` with the standard mailboxes (Inbox, Drafts, Sent, Junk,
+        Trash, Archive). `domain` defaults to the app's primary domain. If `password` is omitted
+        one is generated and returned once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [local_part]
+              properties:
+                local_part: { $ref: "#/components/schemas/LocalPart" }
+                domain:
+                  {
+                    type: string,
+                    description: "A verified domain of the app, or the base domain if the app is allowed to use it.",
+                  }
+                display_name: { type: [string, "null"], maxLength: 200 }
+                password: { type: string, minLength: 12 }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account: { $ref: "#/components/schemas/Account" }
+                  password: { type: string, description: Only when the service generated it. }
+        "403":
+          {
+            description: "`feature_disabled` or `account_limit_reached`.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } },
+          }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    get:
+      operationId: listAccounts
+      tags: [Accounts]
+      summary: List accounts
+      description: Sorted by address. Pass `next_cursor` back as `cursor`.
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts: { type: array, items: { $ref: "#/components/schemas/Account" } }
+                  next_cursor: { type: [string, "null"] }
+  /v1/accounts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getAccount
+      tags: [Accounts]
+      summary: Get an account
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account: { $ref: "#/components/schemas/Account" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateAccount
+      tags: [Accounts]
+      summary: Update an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                display_name: { type: [string, "null"], maxLength: 200 }
+                password: { type: string, minLength: 12 }
+                forwarding:
+                  description: Copy every accepted, non-junk message to external addresses. `null` turns it off. Needs the `forwarding` feature.
+                  oneOf:
+                    - type: "null"
+                    - type: object
+                      required: [to]
+                      properties:
+                        to: { type: array, maxItems: 5, items: { type: string, format: email } }
+                        keep_copy: { type: boolean, default: true }
+                plus_addressing:
+                  {
+                    type: boolean,
+                    description: "`name+tag@` reaches the account and it may send as it. On by default.",
+                  }
+                send_delay_seconds:
+                  {
+                    type: integer,
+                    minimum: 0,
+                    maximum: 300,
+                    description: Undo-send window for JMAP/SMTP submissions.,
+                  }
+      responses:
+        "200":
+          description: The updated account.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account: { $ref: "#/components/schemas/Account" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      operationId: deleteAccount
+      tags: [Accounts]
+      summary: Delete an account with all its mail
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/accounts/{id}/vacation:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getVacation
+      tags: [Account settings]
+      summary: Get the vacation auto-reply
+      responses:
+        "200":
+          description: The vacation response (same data as JMAP VacationResponse).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vacation: { $ref: "#/components/schemas/Vacation" }
+    put:
+      operationId: setVacation
+      tags: [Account settings]
+      summary: Set the vacation auto-reply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                enabled: { type: boolean }
+                from_date: { type: [string, "null"], format: date-time }
+                to_date: { type: [string, "null"], format: date-time }
+                subject: { type: [string, "null"], maxLength: 250 }
+                text_body: { type: [string, "null"], maxLength: 20000 }
+                html_body: { type: [string, "null"], maxLength: 100000 }
+      responses:
+        "200":
+          description: The vacation response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vacation: { $ref: "#/components/schemas/Vacation" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/accounts/{id}/rules:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getRules
+      tags: [Account settings]
+      summary: Get the inbound filter rules
+      responses:
+        "200":
+          description: Ordered rule list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules: { type: array, items: { $ref: "#/components/schemas/Rule" } }
+    put:
+      operationId: setRules
+      tags: [Account settings]
+      summary: Replace the inbound filter rules
+      description: Replaces the whole ordered list (at most 100). Rules without an `id` get one. A `forward` action needs the `forwarding` feature.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rules]
+              properties:
+                rules: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Rule" } }
+      responses:
+        "200":
+          description: The stored rules.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules: { type: array, items: { $ref: "#/components/schemas/Rule" } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v1/accounts/{id}/mailboxes:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listMailboxes
+      tags: [Messages]
+      summary: List mailboxes (folders)
+      responses:
+        "200":
+          description: Mailboxes with total and unread counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mailboxes: { type: array, items: { $ref: "#/components/schemas/Mailbox" } }
+  /v1/accounts/{id}/messages:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listMessages
+      tags: [Messages]
+      summary: List messages
+      description: Newest first.
+      parameters:
+        - {
+            name: mailbox,
+            in: query,
+            description: "Mailbox id or role (`inbox`, `sent`, `drafts`, `junk`, `trash`, `archive`).",
+            schema: { type: string },
+          }
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of messages.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages: { type: array, items: { $ref: "#/components/schemas/Message" } }
+                  next_cursor: { type: [string, "null"] }
+    post:
+      operationId: importMessage
+      tags: [Messages]
+      summary: Import a raw message
+      parameters:
+        - { name: mailbox, in: query, schema: { type: string, default: inbox } }
+        - {
+            name: keywords,
+            in: query,
+            description: "Comma separated, e.g. `$seen,$flagged`.",
+            schema: { type: string },
+          }
+      requestBody:
+        required: true
+        content:
+          message/rfc822:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { $ref: "#/components/schemas/Message" }
+        "413": { description: Message too large. }
+        "415": { description: Body is not message/rfc822. }
+        "507": { description: "Over quota (`over_quota`)." }
+  /v1/accounts/{id}/messages/{messageId}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getMessage
+      tags: [Messages]
+      summary: Get a message with its body
+      responses:
+        "200":
+          description: The message with text/HTML body and attachment list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    allOf:
+                      - $ref: "#/components/schemas/Message"
+                      - type: object
+                        properties:
+                          text: { type: [string, "null"] }
+                          html: { type: [string, "null"] }
+                          attachments:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                filename: { type: [string, "null"] }
+                                content_type: { type: string }
+                                size: { type: integer }
+                                content_id: { type: [string, "null"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateMessage
+      tags: [Messages]
+      summary: Change keywords or mailboxes (read, flag, move)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                keywords: { type: array, maxItems: 50, items: { type: string }, example: ["$seen"] }
+                mailbox_ids:
+                  { type: array, minItems: 1, maxItems: 50, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The updated message.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { $ref: "#/components/schemas/Message" }
+    delete:
+      operationId: deleteMessage
+      tags: [Messages]
+      summary: Delete a message permanently
+      responses:
+        "204": { description: Deleted. }
+  /v1/accounts/{id}/messages/{messageId}/raw:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getRawMessage
+      tags: [Messages]
+      summary: Download the raw message
+      responses:
+        "200":
+          description: The message as received.
+          content:
+            message/rfc822:
+              schema: { type: string, format: binary }
+
+  /v1/webhooks:
+    post:
+      operationId: createWebhook
+      tags: [Webhooks]
+      summary: Create a webhook endpoint
+      description: The signing `secret` (`whsec_...`) is returned only here and on rotation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url: { type: string, format: uri }
+                events:
+                  {
+                    type: array,
+                    minItems: 1,
+                    items: { $ref: "#/components/schemas/WebhookEventType" },
+                  }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook: { $ref: "#/components/schemas/Webhook" }
+                  secret: { type: string }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    get:
+      operationId: listWebhooks
+      tags: [Webhooks]
+      summary: List webhook endpoints
+      responses:
+        "200":
+          description: Endpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhooks: { type: array, items: { $ref: "#/components/schemas/Webhook" } }
+  /v1/webhooks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getWebhook
+      tags: [Webhooks]
+      summary: Get a webhook endpoint
+      responses:
+        "200":
+          description: The endpoint.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook: { $ref: "#/components/schemas/Webhook" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateWebhook
+      tags: [Webhooks]
+      summary: Update a webhook endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                url: { type: string, format: uri }
+                events:
+                  {
+                    type: array,
+                    minItems: 1,
+                    items: { $ref: "#/components/schemas/WebhookEventType" },
+                  }
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: The endpoint.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook: { $ref: "#/components/schemas/Webhook" }
+    delete:
+      operationId: deleteWebhook
+      tags: [Webhooks]
+      summary: Delete a webhook endpoint
+      responses:
+        "204": { description: Deleted. }
+  /v1/webhooks/{id}/rotate-secret:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: rotateWebhookSecret
+      tags: [Webhooks]
+      summary: Rotate the signing secret
+      responses:
+        "200":
+          description: The new secret (the old one stops working at once).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+  /v1/webhooks/{id}/deliveries:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listWebhookDeliveries
+      tags: [Webhooks]
+      summary: Recent deliveries of an endpoint
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 20 },
+          }
+      responses:
+        "200":
+          description: Deliveries, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deliveries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        event_type: { $ref: "#/components/schemas/WebhookEventType" }
+                        status: { type: string, enum: [pending, succeeded, failed] }
+                        attempts: { type: integer }
+                        last_status_code: { type: [integer, "null"] }
+                        last_error: { type: [string, "null"] }
+                        next_attempt_at: { type: [string, "null"], format: date-time }
+                        created_at: { type: string, format: date-time }
+                        payload: { $ref: "#/components/schemas/WebhookPayload" }
+
+  /v1/domains:
+    post:
+      operationId: createDomain
+      tags: [Domains]
+      summary: Add a custom domain
+      description: Returns the DNS records to publish (verification TXT, MX, SPF, DKIM, DMARC).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties:
+                domain: { type: string, example: example.org }
+      responses:
+        "201":
+          description: Added, pending verification.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DomainWithRecords" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    get:
+      operationId: listDomains
+      tags: [Domains]
+      summary: List custom domains
+      responses:
+        "200":
+          description: Domains.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domains: { type: array, items: { $ref: "#/components/schemas/Domain" } }
+  /v1/domains/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getDomain
+      tags: [Domains]
+      summary: Get a custom domain with its DNS records
+      responses:
+        "200":
+          description: The domain.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DomainWithRecords" }
+    delete:
+      operationId: deleteDomain
+      tags: [Domains]
+      summary: Remove a custom domain (only without accounts on it)
+      responses:
+        "204": { description: Removed. }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/domains/{id}/verify:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: verifyDomain
+      tags: [Domains]
+      summary: Check DNS and verify the domain
+      description: The domain becomes `verified` when the verification TXT record is found. The other checks are informational.
+      responses:
+        "200":
+          description: Domain and check results.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain: { $ref: "#/components/schemas/Domain" }
+                  checks:
+                    type: object
+                    properties:
+                      verification: { type: boolean }
+                      mx: { type: boolean }
+                      spf: { type: boolean }
+                      dkim: { type: boolean }
+                      dmarc: { type: boolean }
+
+  /v1/addresses:
+    get:
+      operationId: listAddresses
+      tags: [Addresses]
+      summary: List base-domain send addresses the app holds
+      responses:
+        "200":
+          description: Addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  addresses: { type: array, items: { $ref: "#/components/schemas/BaseAddress" } }
+    post:
+      operationId: claimAddress
+      tags: [Addresses]
+      summary: Claim a send address on the base domain
+      description: Needs `base_domain_access` on the app. An address belongs to a single app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [local_part]
+              properties:
+                local_part: { $ref: "#/components/schemas/LocalPart" }
+      responses:
+        "201":
+          description: Claimed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  address: { $ref: "#/components/schemas/BaseAddress" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/addresses/availability:
+    get:
+      operationId: getAddressAvailability
+      tags: [Addresses]
+      summary: Check whether a base-domain address is free
+      parameters:
+        - {
+            name: local_part,
+            in: query,
+            required: true,
+            schema: { $ref: "#/components/schemas/LocalPart" },
+          }
+      responses:
+        "200":
+          description: Availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  address: { type: string }
+                  available: { type: boolean }
+                  held_by_you: { type: boolean }
+  /v1/addresses/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: releaseAddress
+      tags: [Addresses]
+      summary: Release a send address
+      responses:
+        "204": { description: Released. }
+
+  /v1/catch-all:
+    get:
+      operationId: listCatchAll
+      tags: [Catch-all]
+      summary: List catch-all settings
+      description: Needs the `catch_all` feature (off by default).
+      responses:
+        "200":
+          description: Settings per domain.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catch_all: { type: array, items: { $ref: "#/components/schemas/CatchAll" } }
+    put:
+      operationId: setCatchAll
+      tags: [Catch-all]
+      summary: Set the catch-all account of a domain
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain, account_id]
+              properties:
+                domain: { type: string }
+                account_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catch_all: { $ref: "#/components/schemas/CatchAll" }
+  /v1/catch-all/{domain}:
+    delete:
+      operationId: deleteCatchAll
+      tags: [Catch-all]
+      summary: Turn off catch-all for a domain
+      parameters:
+        - { name: domain, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Removed. }
+
+  /v1/invites:
+    post:
+      operationId: createInvite
+      tags: [Invites]
+      summary: Create an invite code
+      description: The `code` (`XXXX-XXXX-XXXX`) is returned only once. With `send`, it is also mailed with the `invite` template.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: [string, "null"], maxLength: 200 }
+                local_part:
+                  {
+                    description: Restrict the invite to this address.,
+                    oneOf: [{ $ref: "#/components/schemas/LocalPart" }, { type: "null" }],
+                  }
+                max_uses: { type: integer, minimum: 1, maximum: 10000, default: 1 }
+                expires_at: { type: [string, "null"], format: date-time }
+                send:
+                  type: object
+                  required: [email]
+                  properties:
+                    email: { type: string, format: email }
+                    signup_url: { type: string, format: uri }
+                    inviter: { type: string }
+                    language: { type: string, enum: [tr, en] }
+                    from: { type: string }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite: { $ref: "#/components/schemas/Invite" }
+                  code: { type: string }
+                  email_id: { type: [string, "null"], format: uuid }
+    get:
+      operationId: listInvites
+      tags: [Invites]
+      summary: List invites
+      responses:
+        "200":
+          description: Invites with use counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invites: { type: array, items: { $ref: "#/components/schemas/Invite" } }
+  /v1/invites/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getInvite
+      tags: [Invites]
+      summary: Get an invite
+      responses:
+        "200":
+          description: The invite.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite: { $ref: "#/components/schemas/Invite" }
+    delete:
+      operationId: revokeInvite
+      tags: [Invites]
+      summary: Revoke an invite
+      responses:
+        "200":
+          description: The revoked invite.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite: { $ref: "#/components/schemas/Invite" }
+  /v1/signup:
+    post:
+      operationId: signup
+      tags: [Invites]
+      summary: Open an account with an invite code (public)
+      description: No API key. After 10 invalid codes in 15 minutes from one client, returns `429`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, password]
+              properties:
+                code: { type: string }
+                local_part: { $ref: "#/components/schemas/LocalPart" }
+                password: { type: string, minLength: 12 }
+                display_name: { type: [string, "null"] }
+      responses:
+        "201":
+          description: Account created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account: { $ref: "#/components/schemas/Account" }
+        "403": { description: "`invalid_invite`." }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/magic-links:
+    post:
+      operationId: sendMagicLink
+      tags: [Magic links]
+      summary: Mail a sign-in link
+      description: |
+        Generates a single-use token and mails `redirect_url?token=...` with the `magic_link`
+        template (or your own `subject`/`text`/`html`, which must contain `{{link}}`). At most 5
+        links per address per 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, redirect_url]
+              properties:
+                email: { type: string, format: email }
+                redirect_url:
+                  {
+                    type: string,
+                    format: uri,
+                    description: "https (http only for localhost); must not contain `token`.",
+                  }
+                from: { type: string, description: "Default `no-reply@<app domain>`." }
+                language: { type: string, enum: [tr, en], default: tr }
+                expires_in_minutes: { type: integer, minimum: 1, maximum: 60, default: 15 }
+                metadata:
+                  {
+                    type: object,
+                    additionalProperties: true,
+                    description: At most 4 KB; returned on verify.,
+                  }
+                subject: { type: string }
+                text: { type: string }
+                html: { type: string }
+      responses:
+        "201":
+          description: Sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  magic_link: { $ref: "#/components/schemas/MagicLink" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/magic-links/verify:
+    post:
+      operationId: verifyMagicLink
+      tags: [Magic links]
+      summary: Consume a sign-in token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200":
+          description: Valid; the token cannot be used again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  magic_link: { $ref: "#/components/schemas/MagicLink" }
+        "401": { description: "Unknown, used, expired or foreign token (`invalid_token`)." }
+
+  /admin/setup:
+    post:
+      operationId: adminSetupApp
+      tags: [Admin]
+      summary: Create an app in one call (setup wizard)
+      description: |
+        Creates the app, an API key (returned once), optional base-domain addresses, custom
+        domains (with DNS records) and a webhook (with its secret), plus a `guide` with `.env`
+        lines, code snippets and the MCP command. If any step fails, everything is rolled back.
+      security:
+        - adminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, name]
+              properties:
+                slug:
+                  {
+                    type: string,
+                    description: "Lowercase, immutable; the app's mail domain becomes `<slug>.<base domain>`.",
+                  }
+                name: { type: string, maxLength: 100 }
+                features: { $ref: "#/components/schemas/Features" }
+                max_accounts: { type: [integer, "null"] }
+                daily_send_limit: { type: integer }
+                base_addresses:
+                  { type: array, maxItems: 20, items: { $ref: "#/components/schemas/LocalPart" } }
+                custom_domains: { type: array, maxItems: 5, items: { type: string } }
+                webhook:
+                  type: object
+                  required: [url, events]
+                  properties:
+                    url: { type: string, format: uri }
+                    events:
+                      { type: array, items: { $ref: "#/components/schemas/WebhookEventType" } }
+                key_name: { type: string }
+      responses:
+        "201":
+          description: The new app and everything needed to integrate it.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app: { $ref: "#/components/schemas/App" }
+                  api_key:
+                    allOf:
+                      - $ref: "#/components/schemas/ApiKey"
+                      - type: object
+                        properties:
+                          key: { type: string, description: The full key. Shown only once. }
+                  addresses: { type: array, items: { $ref: "#/components/schemas/BaseAddress" } }
+                  domains:
+                    { type: array, items: { $ref: "#/components/schemas/DomainWithRecords" } }
+                  webhook:
+                    type: [object, "null"]
+                    properties:
+                      webhook: { $ref: "#/components/schemas/Webhook" }
+                      secret: { type: string }
+                  guide:
+                    type: object
+                    properties:
+                      api_url: { type: string }
+                      from: { type: string }
+                      env: { type: string }
+                      snippets: { type: object, additionalProperties: { type: string } }
+                      mcp: { type: object, additionalProperties: { type: string } }
+                      docs_url: { type: string }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /admin/apps/{id}/keys:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: adminCreateKey
+      tags: [Admin]
+      summary: Create an API key for an app
+      security:
+        - adminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: The key (the full `key` is shown only once).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_key:
+                    allOf:
+                      - $ref: "#/components/schemas/ApiKey"
+                      - type: object
+                        properties:
+                          key: { type: string }
+    get:
+      operationId: adminListKeys
+      tags: [Admin]
+      summary: List an app's API keys (without secrets)
+      security:
+        - adminToken: []
+      responses:
+        "200":
+          description: Keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_keys: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+
+components:
+  securitySchemes:
+    appKey:
+      type: http
+      scheme: bearer
+      description: "App API key: `bm_<8 chars>_<40 chars>`. Scoped to one app."
+    adminToken:
+      type: http
+      scheme: bearer
+      description: The server's `ADMIN_TOKEN` (operator access).
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        1-256 characters, kept for 24 hours. A retry with the same key and the same body returns
+        the first response (with `Idempotent-Replayed: true`) instead of sending again. The same
+        key with a different body gets `422`; while the first request runs, `409`.
+      schema: { type: string, minLength: 1, maxLength: 256 }
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: App suspended, or the feature is disabled (`feature_disabled`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found (or belongs to another app).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Already exists or in use.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: The request is invalid; `details` lists the fields.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error:
+              code: validation_error
+              message: Request is invalid
+              details: [{ path: scheduled_at, message: Invalid ISO datetime }]
+    RateLimited:
+      description: "A limit was hit, e.g. `daily_limit_reached` or `too_many_attempts`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: validation_error }
+            message: { type: string }
+            details: {}
+    LocalPart:
+      type: string
+      description: "1-64 chars of a-z, 0-9, `.`, `_`, `-`; starts and ends with a letter or digit. `+` is reserved for sub-addressing. `postmaster`, `abuse`, `hostmaster`, `mailer-daemon` and `tls-reports` are reserved."
+      pattern: "^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$"
+    AddressList:
+      oneOf:
+        - type: string
+        - type: array
+          maxItems: 50
+          items: { type: string }
+    TemplateName:
+      type: string
+      enum: [verify_email, verification_code, password_reset, magic_link, invite, notice]
+    TemplateRef:
+      type: object
+      required: [name]
+      description: Use instead of `html`/`text`. A `subject` in the request overrides the template's.
+      properties:
+        name: { $ref: "#/components/schemas/TemplateName" }
+        variables: { type: object, additionalProperties: true }
+        language: { type: string, enum: [tr, en], default: tr }
+    Tag:
+      type: object
+      required: [name, value]
+      properties:
+        name: { type: string, pattern: "^[A-Za-z0-9_-]{1,256}$" }
+        value: { type: string, pattern: "^[A-Za-z0-9_-]{1,256}$" }
+    BatchEmail:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: string, example: "Shop <hello@shop.example.com>" }
+        to: { $ref: "#/components/schemas/AddressList" }
+        cc: { $ref: "#/components/schemas/AddressList" }
+        bcc: { $ref: "#/components/schemas/AddressList" }
+        reply_to: { $ref: "#/components/schemas/AddressList" }
+        subject:
+          { type: string, maxLength: 998, description: Required unless a template supplies it. }
+        html: { type: string }
+        text: { type: string }
+        template: { $ref: "#/components/schemas/TemplateRef" }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Extra headers. From, To, Subject, Message-ID, Date, Content-Type and similar are reserved.
+        tags: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Tag" } }
+        unsubscribe:
+          {
+            type: boolean,
+            description: Add one-click List-Unsubscribe headers (RFC 8058). Needs exactly one recipient.,
+          }
+        ttl:
+          description: "Delivery TTL: seconds, or `30s`/`15m`/`2h`/`1d` (30 s to 5 days). Undelivered recipients are dropped with `email.expired` and the message gets an `Expires:` header."
+          oneOf:
+            - type: integer
+            - type: string
+              pattern: '^\d+(s|m|h|d)$'
+        tracking:
+          type: object
+          description: Open/click tracking of the HTML body; missing keys follow the app's defaults (off). Auth templates are never tracked.
+          properties:
+            opens: { type: boolean }
+            clicks: { type: boolean }
+    SendEmailRequest:
+      allOf:
+        - $ref: "#/components/schemas/BatchEmail"
+        - type: object
+          properties:
+            attachments:
+              type: array
+              maxItems: 20
+              items:
+                type: object
+                required: [filename, content]
+                properties:
+                  filename: { type: string }
+                  content:
+                    {
+                      type: string,
+                      contentEncoding: base64,
+                      description: Base64 file content. Remote `path` URLs are not supported.,
+                    }
+                  content_type: { type: string }
+            scheduled_at:
+              type: string
+              format: date-time
+              description: ISO 8601 with offset, at most 30 days ahead. A past time sends now.
+    EmailStatusEvent:
+      type: [string, "null"]
+      enum:
+        [
+          queued,
+          scheduled,
+          delivered,
+          deferred,
+          bounced,
+          suppressed,
+          canceled,
+          expired,
+          complained,
+          opened,
+          clicked,
+          null,
+        ]
+    Email:
+      type: object
+      properties:
+        object: { type: string, const: email }
+        id: { type: string, format: uuid }
+        from: { type: string }
+        to: { type: array, items: { type: string } }
+        cc: { type: array, items: { type: string } }
+        bcc: { type: array, items: { type: string } }
+        reply_to: { type: array, items: { type: string } }
+        subject: { type: string }
+        tags: { type: array, items: { $ref: "#/components/schemas/Tag" } }
+        message_id: { type: string, description: The Message-ID header (without angle brackets). }
+        created_at: { type: string, format: date-time }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_event: { $ref: "#/components/schemas/EmailStatusEvent" }
+    EmailWithRecipients:
+      allOf:
+        - $ref: "#/components/schemas/Email"
+        - type: object
+          properties:
+            recipients:
+              type: array
+              items:
+                type: object
+                properties:
+                  address: { type: string }
+                  status: { type: string, example: delivered }
+                  attempts: { type: integer }
+                  last_response:
+                    {
+                      type: [string, "null"],
+                      description: Last SMTP response of the receiving server.,
+                    }
+                  updated_at: { type: string, format: date-time }
+    Features:
+      type: object
+      description: Feature switches of an app. Unset means on (except `catch_all`, which is off by default).
+      properties:
+        mailboxes: { type: boolean }
+        mail_access: { type: boolean }
+        forwarding: { type: boolean }
+        invites: { type: boolean }
+        magic_links: { type: boolean }
+        templates: { type: boolean }
+        webhooks: { type: boolean }
+        custom_domains: { type: boolean }
+        catch_all: { type: boolean }
+    App:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        mail_domain: { type: string, example: shop.example.com }
+        status: { type: string, enum: [active, suspended] }
+        daily_send_limit: { type: integer }
+        max_accounts: { type: [integer, "null"] }
+        default_quota_bytes: { type: [integer, "null"] }
+        max_storage_bytes: { type: [integer, "null"] }
+        tracking:
+          type: object
+          properties:
+            opens: { type: boolean }
+            clicks: { type: boolean }
+        features: { $ref: "#/components/schemas/Features" }
+        base_domain_access: { type: boolean }
+        base_domain: { type: [string, "null"] }
+        sending_paused: { type: boolean }
+        sending_paused_at: { type: [string, "null"], format: date-time }
+        sending_paused_reason: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ApiKey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string, example: bm_OymdD9ke }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    Account:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        address: { type: string, example: ali@shop.example.com }
+        local_part: { type: string }
+        display_name: { type: [string, "null"] }
+        forwarding:
+          type: object
+          properties:
+            to: { type: array, items: { type: string } }
+            keep_copy: { type: boolean }
+        plus_addressing: { type: boolean }
+        send_delay_seconds: { type: integer }
+        quota:
+          type: object
+          properties:
+            limit_bytes:
+              {
+                type: integer,
+                description: "Effective limit: the account's own, else the app default, else 1 GiB.",
+              }
+            quota_bytes: { type: [integer, "null"] }
+            used_bytes: { type: integer }
+            message_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Mailbox:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        role: { type: [string, "null"], example: inbox }
+        parent_id: { type: [string, "null"], format: uuid }
+        sort_order: { type: integer }
+        total: { type: integer }
+        unread: { type: integer }
+    EmailAddress:
+      type: object
+      properties:
+        name: { type: [string, "null"] }
+        email: { type: string }
+    Message:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        thread_id: { type: string }
+        mailbox_ids: { type: array, items: { type: string, format: uuid } }
+        keywords: { type: array, items: { type: string }, example: ["$seen"] }
+        size: { type: integer }
+        received_at: { type: string, format: date-time }
+        sent_at: { type: [string, "null"], format: date-time }
+        message_id: { type: [string, "null"] }
+        in_reply_to: { type: array, items: { type: string } }
+        references: { type: array, items: { type: string } }
+        subject: { type: [string, "null"] }
+        from: { type: array, items: { $ref: "#/components/schemas/EmailAddress" } }
+        to: { type: array, items: { $ref: "#/components/schemas/EmailAddress" } }
+        cc: { type: array, items: { $ref: "#/components/schemas/EmailAddress" } }
+        bcc: { type: array, items: { $ref: "#/components/schemas/EmailAddress" } }
+        reply_to: { type: array, items: { $ref: "#/components/schemas/EmailAddress" } }
+        preview: { type: string }
+        has_attachment: { type: boolean }
+    Vacation:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        from_date: { type: [string, "null"], format: date-time }
+        to_date: { type: [string, "null"], format: date-time }
+        subject: { type: [string, "null"] }
+        text_body: { type: [string, "null"] }
+        html_body: { type: [string, "null"] }
+        updated_at: { type: [string, "null"], format: date-time }
+    Rule:
+      type: object
+      required: [actions]
+      properties:
+        id: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+        name: { type: string, maxLength: 200 }
+        enabled: { type: boolean, default: true }
+        match: { type: string, enum: [all, any], default: all }
+        conditions:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [field, op]
+            properties:
+              field: { type: string, enum: [from, to, cc, subject, list_id, header, size] }
+              header: { type: string, description: "Header name, for field `header`." }
+              op:
+                {
+                  type: string,
+                  enum:
+                    [
+                      contains,
+                      not_contains,
+                      equals,
+                      not_equals,
+                      starts_with,
+                      ends_with,
+                      exists,
+                      gt,
+                      lt,
+                    ],
+                }
+              value:
+                {
+                  oneOf: [{ type: string }, { type: integer }],
+                  description: "Text (case-insensitive) or bytes for `size` (with `gt`/`lt`).",
+                }
+        actions:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            oneOf:
+              - {
+                  type: object,
+                  required: [type, mailbox],
+                  properties:
+                    {
+                      type: { const: move },
+                      mailbox: { type: string, description: "Name, path (`Projects/2026`) or id." },
+                    },
+                }
+              - { type: object, required: [type], properties: { type: { const: mark_read } } }
+              - { type: object, required: [type], properties: { type: { const: flag } } }
+              - {
+                  type: object,
+                  required: [type, keyword],
+                  properties: { type: { const: add_keyword }, keyword: { type: string } },
+                }
+              - { type: object, required: [type], properties: { type: { const: junk } } }
+              - { type: object, required: [type], properties: { type: { const: discard } } }
+              - {
+                  type: object,
+                  required: [type, to],
+                  properties:
+                    {
+                      type: { const: forward },
+                      to:
+                        {
+                          type: array,
+                          minItems: 1,
+                          maxItems: 5,
+                          items: { type: string, format: email },
+                        },
+                    },
+                }
+        stop:
+          { type: boolean, default: false, description: Skip later rules once this one matched. }
+    WebhookEventType:
+      type: string
+      enum:
+        - email.sent
+        - email.scheduled
+        - email.delivered
+        - email.delivery_delayed
+        - email.bounced
+        - email.suppressed
+        - email.canceled
+        - email.expired
+        - email.complained
+        - email.opened
+        - email.clicked
+        - email.received
+        - account.quota_warning
+    Webhook:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string }
+        events: { type: array, items: { $ref: "#/components/schemas/WebhookEventType" } }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WebhookPayload:
+      type: object
+      description: |
+        Body of a webhook request. Signed per Standard Webhooks: headers `webhook-id`,
+        `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256>` (plus the same values as
+        `svix-*`). The signed text is `<id>.<timestamp>.<body>`, the key is the base64-decoded
+        part of the secret after `whsec_`.
+      properties:
+        type: { $ref: "#/components/schemas/WebhookEventType" }
+        created_at: { type: string, format: date-time }
+        data:
+          type: object
+          description: |
+            For `email.*` delivery events: `email_id`, `from`, `to`, `subject`, `tags`,
+            `created_at`, `recipient`, optional `detail`. For `email.received`: `account_id`,
+            `message_id`, `to`, `from`, `subject`, `message_id_header`, `received_at`, `size`.
+          additionalProperties: true
+    Domain:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        domain: { type: string }
+        status: { type: string, enum: [pending, verified] }
+        verified_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    DnsRecord:
+      type: object
+      properties:
+        type: { type: string, enum: [TXT, MX, CNAME, SRV] }
+        name: { type: string }
+        value: { type: string }
+        priority: { type: integer }
+        optional:
+          {
+            type: boolean,
+            description: "Nice to have (client autoconfiguration SRV records, TLS reporting).",
+          }
+    DomainWithRecords:
+      type: object
+      properties:
+        domain: { $ref: "#/components/schemas/Domain" }
+        records: { type: array, items: { $ref: "#/components/schemas/DnsRecord" } }
+    BaseAddress:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        local_part: { type: string }
+        address: { type: string }
+        created_at: { type: string, format: date-time }
+    CatchAll:
+      type: object
+      properties:
+        domain: { type: string }
+        account_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+    Invite:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        hint: { type: string, description: Last characters of the code. }
+        note: { type: [string, "null"] }
+        local_part: { type: [string, "null"] }
+        max_uses: { type: integer }
+        uses: { type: integer }
+        expires_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    MagicLink:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        email_id: { type: [string, "null"], format: uuid }
+        metadata: { type: [object, "null"], additionalProperties: true }
+        expires_at: { type: string, format: date-time }
+        used_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
