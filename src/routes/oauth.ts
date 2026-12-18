@@ -9,6 +9,7 @@ import {
   type GuestSessions,
 } from '../admin/session.js'
 import type { App, OAuthClient, Pass } from '../db/schema.js'
+import { brandName } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
 import type { AppService } from '../services/apps.js'
 import {
@@ -37,7 +38,7 @@ export function oauthMetadata(urls: Urls) {
       authorization_servers: [urls.issuer],
       scopes_supported: ['mcp'],
       bearer_methods_supported: ['header'],
-      resource_name: 'biramail',
+      resource_name: brandName(),
     },
     server: {
       issuer: urls.issuer,
@@ -83,7 +84,7 @@ export function oauthRoutes(deps: { oauth: OAuthService; urls: Urls; logger: Log
         const target = `/console/oauth?${new URL(c.req.url).search.slice(1)}`
         const href = escapeHtml(target)
         return c.body(
-          `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${href}"><title>biramail</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>biramail</h1><p><a href="${href}">Devam et</a></p></div></body></html>`,
+          `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${href}"><title>${escapeHtml(brandName())}</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>${escapeHtml(brandName())}</h1><p><a href="${href}">Devam et</a></p></div></body></html>`,
           200,
           { ...SECURITY_HEADERS, 'content-type': 'text/html; charset=utf-8' },
         )
@@ -260,7 +261,7 @@ export function consoleOAuthRoutes(deps: {
       )
     }
     return c.body(
-      `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>biramail · bağlantı izni</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>biramail</h1>${body}</div></body></html>`,
+      `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(brandName())} · bağlantı izni</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>${escapeHtml(brandName())}</h1>${body}</div></body></html>`,
       status,
       headers,
     )
@@ -302,7 +303,7 @@ export function consoleOAuthRoutes(deps: {
         v.client.name ?? new URL(isCimdClientId(v.client.id) ? v.client.id : p.redirect_uri).host
       const redirect = new URL(p.redirect_uri)
       const loopback = redirect.protocol === 'http:'
-      const intro = `<p><strong>${escapeHtml(clientName)}</strong> biramail MCP sunucusuna bağlanmak istiyor.</p><p class="muted">İzin verirsen <span class="mono">${escapeHtml(redirect.host)}</span> adresine yönlendirileceksin.${loopback ? ' Bu, bilgisayarındaki bir uygulama (ör. Claude Code). Bağlantıyı sen başlatmadıysan izin verme.' : ''}</p>`
+      const intro = `<p><strong>${escapeHtml(clientName)}</strong> ${escapeHtml(brandName())} MCP sunucusuna bağlanmak istiyor.</p><p class="muted">İzin verirsen <span class="mono">${escapeHtml(redirect.host)}</span> adresine yönlendirileceksin.${loopback ? ' Bu, bilgisayarındaki bir uygulama (ör. Claude Code). Bağlantıyı sen başlatmadıysan izin verme.' : ''}</p>`
 
       const user = await who(c)
       if (!user) {

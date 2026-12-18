@@ -2,12 +2,14 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { Hono } from 'hono'
 import { GUEST_COOKIE, type GuestSessions } from '../admin/session.js'
 import { parseApiKey } from '../lib/api-key.js'
+import { baseDomain } from '../lib/base-domain.js'
+import { brandName } from '../lib/brand.js'
 import { safeEqual, sha256Hex } from '../lib/crypto.js'
 import type { Logger } from '../lib/logger.js'
 import { INTERNAL_APP } from '../middleware/auth.js'
 import type { AppService } from '../services/apps.js'
 import { isPassToken, type PassTokenService } from '../services/pass-tokens.js'
-import { developerGuide, SETUP_PROMPT } from './guide.js'
+import { developerGuide, GUIDE_URI, setupPrompt } from './guide.js'
 import { type ApiCall, type McpScope, registerTools } from './tools.js'
 
 /** The connected identity, resolved from the bearer token before the MCP handler runs. */
@@ -98,32 +100,32 @@ export function mcpRoutes(deps: {
     (ctx) => {
       const id = ctx.authInfo?.extra?.identity as McpIdentity
       const server = new McpServer(
-        { name: 'biramail', version: '1.0.0' },
+        { name: brandName(), version: '1.0.0' },
         {
           instructions:
-            'biramail is the mail service of bira.pizza. ' +
+            `${brandName()} is the mail service of ${baseDomain() ?? 'this server'}. ` +
             (id.scope === 'app'
               ? 'You act as one app (its API key): send mail, manage its mailboxes, domains and webhooks.'
               : 'You manage apps (setup_app sets up a whole app in one call). ') +
-            'Read biramail://guide for the API.',
+            `Read ${GUIDE_URI} for the API.`,
         },
       )
       registerTools(server, id.scope, callerFor(id))
       server.registerResource(
         'guide',
-        'biramail://guide',
-        { title: 'biramail developer guide', mimeType: 'text/markdown' },
+        GUIDE_URI,
+        { title: `${brandName()} developer guide`, mimeType: 'text/markdown' },
         async (uri) => ({ contents: [{ uri: uri.href, text: developerGuide(deps.apiUrl) }] }),
       )
       server.registerPrompt(
         'add_email_to_project',
         {
-          title: 'Add biramail to this project',
+          title: `Add ${brandName()} to this project`,
           description: 'Step by step: set up an app and wire email sending into the code.',
         },
         () => ({
           messages: [
-            { role: 'user' as const, content: { type: 'text' as const, text: SETUP_PROMPT } },
+            { role: 'user' as const, content: { type: 'text' as const, text: setupPrompt() } },
           ],
         }),
       )

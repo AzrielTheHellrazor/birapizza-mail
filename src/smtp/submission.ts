@@ -8,6 +8,7 @@ import {
 } from 'smtp-server'
 import type { App, MailAccount } from '../db/schema.js'
 import type { AccountAuthenticator } from '../jmap/auth.js'
+import { brandName } from '../lib/brand.js'
 import { ApiError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import { isOwnSender } from '../lib/plus.js'
@@ -74,7 +75,7 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
 
   const server = new SMTPServer({
     name: opts.hostname,
-    banner: 'biramail submission',
+    banner: `${brandName()} submission`,
     secure: opts.secure ?? false,
     ...(opts.tls ? { key: opts.tls.key, cert: opts.tls.cert } : {}),
     hideSTARTTLS: !opts.tls,
@@ -187,7 +188,7 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
           }
           // Our hop, without the client's IP address (it would reveal the user's location).
           const received1 =
-            `Received: from authenticated-user by ${opts.hostname} (biramail)\r\n` +
+            `Received: from authenticated-user by ${opts.hostname} (${brandName()})\r\n` +
             `\twith ${session.secure ? 'ESMTPSA' : 'ESMTPA'} id ${session.id}; ${rfc5322Date()}\r\n`
           const raw = Buffer.concat([
             Buffer.from(received1 + fixups),

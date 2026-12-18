@@ -20,6 +20,7 @@ import {
   SUBMISSION,
   VACATION,
 } from '../jmap/types.js'
+import { PRODUCT } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import type { MessageStore } from '../services/messages.js'
@@ -88,7 +89,7 @@ export function jmapRoutes(deps: JmapDeps) {
           detail: status === 401 ? 'Invalid credentials' : result.reason,
         },
         status,
-        status === 401 ? { 'WWW-Authenticate': 'Basic realm="biramail", charset="UTF-8"' } : {},
+        status === 401 ? { 'WWW-Authenticate': `Basic realm="${PRODUCT}", charset="UTF-8"` } : {},
       )
     }
     c.set('account', result.account)

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { brandName } from '../lib/brand.js'
 
 /**
  * Mail client self-configuration documents: Thunderbird autoconfig (config-v1.1), Outlook
@@ -8,7 +9,7 @@ import { createHash } from 'node:crypto'
  */
 
 export interface ClientServers {
-  /** Host name clients connect to, e.g. mail.bira.pizza. */
+  /** Host name clients connect to, e.g. mail.example.com. */
   host: string
   /** Offer POP3 next to IMAP. */
   pop3?: boolean
@@ -33,7 +34,7 @@ const xmlEscape = (s: string) =>
 
 /** Thunderbird autoconfig, https://wiki.mozilla.org/Thunderbird:Autoconfiguration:ConfigFileFormat */
 export function thunderbirdConfig(domain: string, s: ClientServers): string {
-  const name = xmlEscape(s.providerName ?? 'biramail')
+  const name = xmlEscape(s.providerName ?? brandName())
   const host = xmlEscape(s.host)
   const server = (tag: string, type: string, port: number, socket: string) =>
     `    <${tag} type="${type}">\n` +
@@ -108,7 +109,7 @@ function stableUuid(text: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`.toUpperCase()
 }
 
-/** Reverse-DNS identifier of a host name, e.g. mail.bira.pizza -> pizza.bira.mail */
+/** Reverse-DNS identifier of a host name, e.g. mail.example.com -> com.example.mail */
 const reverseDns = (host: string) => host.split('.').reverse().join('.')
 
 /**
@@ -121,7 +122,7 @@ export function appleMobileconfig(
 ): string {
   const e = xmlEscape(email)
   const host = xmlEscape(s.host)
-  const provider = xmlEscape(s.providerName ?? 'biramail')
+  const provider = xmlEscape(s.providerName ?? brandName())
   const idBase = `${reverseDns(s.host)}.mobileconfig.${email.replace(/[^a-zA-Z0-9.-]/g, '-')}`
   const str = (k: string, v: string) => `      <key>${k}</key>\n      <string>${v}</string>\n`
   const int = (k: string, v: number) => `      <key>${k}</key>\n      <integer>${v}</integer>\n`

@@ -3,6 +3,7 @@ import { TLSSocket } from 'node:tls'
 import type { App, MailAccount } from '../db/schema.js'
 import type { ImapStore } from '../imap/store.js'
 import type { AccountAuthenticator } from '../jmap/auth.js'
+import { brandName } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
 
 export interface Pop3SessionOptions {
@@ -51,7 +52,7 @@ export class Pop3Session {
   ) {
     this.socket = socket
     this.attach(socket)
-    this.write(`+OK ${o.hostname} biramail POP3 ready\r\n`)
+    this.write(`+OK ${o.hostname} ${brandName()} POP3 ready\r\n`)
     this.touch()
   }
 
@@ -125,7 +126,7 @@ export class Pop3Session {
       if (!this.tlsActive && this.o.tls) caps.push('STLS')
       if (this.mayAuth) caps.push('USER', 'SASL PLAIN')
     }
-    caps.push('EXPIRE NEVER', 'LOGIN-DELAY 0', 'IMPLEMENTATION biramail')
+    caps.push('EXPIRE NEVER', 'LOGIN-DELAY 0', `IMPLEMENTATION ${brandName()}`)
     return caps
   }
 
@@ -337,7 +338,7 @@ export class Pop3Session {
         })
       }
     }
-    this.write(`+OK ${this.o.hostname} biramail POP3 signing off\r\n`)
+    this.write(`+OK ${this.o.hostname} ${brandName()} POP3 signing off\r\n`)
     this.state = 'closed'
     this.socket.end()
   }

@@ -1,3 +1,5 @@
+import { brandName, DOCS_URL, PRODUCT, SDK_CLASS, SDK_PACKAGE } from '../lib/brand.js'
+
 /**
  * What a new app's developer needs right after setup: the `.env` lines, ready-to-run code that
  * sends a first email, and how to connect an AI client to the MCP server with the app's key.
@@ -24,12 +26,12 @@ export function integrationGuide(input: {
     from: input.from,
     to: 'you@example.com',
     subject: 'Merhaba',
-    html: '<p>biramail çalışıyor.</p>',
+    html: `<p>${brandName()} çalışıyor.</p>`,
   }
   const typescript = [
-    "import { BiraMail } from '@birapizza/mail'",
+    `import { ${SDK_CLASS} } from '${SDK_PACKAGE}'`,
     '',
-    'const mail = new BiraMail(process.env.BIRAMAIL_API_KEY!, {',
+    `const mail = new ${SDK_CLASS}(process.env.BIRAMAIL_API_KEY!, {`,
     '  baseUrl: process.env.BIRAMAIL_BASE_URL,',
     '})',
     '',
@@ -63,8 +65,8 @@ export function integrationGuide(input: {
     snippets: { typescript, fetch: fetchSnippet, curl },
     mcp: {
       url: mcpUrl,
-      claude_code: `claude mcp add --transport http biramail-${input.slug} ${mcpUrl} --header "Authorization: Bearer ${input.key}"`,
+      claude_code: `claude mcp add --transport http ${PRODUCT}-${input.slug} ${mcpUrl} --header "Authorization: Bearer ${input.key}"`,
     },
-    docs_url: 'https://github.com/batuyilmazer/birapizza-mail/blob/main/README.md',
+    docs_url: DOCS_URL,
   }
 }

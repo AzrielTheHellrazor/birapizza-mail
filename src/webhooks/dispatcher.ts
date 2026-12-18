@@ -1,6 +1,7 @@
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { type WebhookDelivery, webhookDeliveries, webhooks } from '../db/schema.js'
+import { PRODUCT } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
 import { webhookHeaders } from './signature.js'
 
@@ -109,7 +110,7 @@ export class WebhookDispatcher {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'user-agent': 'biramail-webhooks/1',
+          'user-agent': `${PRODUCT}-webhooks/1`,
           ...webhookHeaders(w.secret, msgId, ts, body),
         },
         body,
