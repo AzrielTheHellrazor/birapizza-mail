@@ -12,7 +12,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
@@ -20,6 +21,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "private": true
 }

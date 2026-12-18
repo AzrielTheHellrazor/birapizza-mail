@@ -670,8 +670,8 @@ Servis açılışta bekleyen migration'ları kendisi uygular (`npm run db:migrat
 
 ## Lisans
 
-Bu proje [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only) ile lisanslıdır.
-SDK (`sdk/`) dahil tüm kod bu lisansa tabidir.
+Servis [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only) ile lisanslıdır.
+SDK (`sdk/`) ise [MIT](sdk/LICENSE) lisanslıdır; SDK'yı kullanan uygulamalar kendi lisanslarını özgürce seçebilir.
 
 AGPL'in 13. maddesi gereği, servisi değiştirip ağ üzerinden başkalarına sunuyorsanız
 kullanıcılarına değiştirilmiş sürümün kaynak koduna erişim imkânı vermeniz gerekir.
