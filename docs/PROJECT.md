@@ -1,6 +1,6 @@
 # biramail: proje genel bakışı
 
-Son güncelleme: 16 Aralık 2026. Bu belge projenin amacını, özelliklerini, mimarisini, mevcut durumunu
+Son güncelleme: 18 Aralık 2026. Bu belge projenin amacını, özelliklerini, mimarisini, mevcut durumunu
 ve planlarını tek yerde toplar. API'nin ayrıntılı başvurusu [README](../README.md)'de, sunucu ve
 dağıtım ayrıntıları [deploy/README.md](../deploy/README.md)'de, SDK [sdk/README.md](../sdk/README.md)'de.
 
@@ -62,6 +62,13 @@ Release 3 ile canlıda.
 | F10 | Loglama (`log_events`, filtrelenebilir) ve servis içindeki yönetim paneli (`/admin/ui`): uygulamalar, anahtarlar, DNS, hesaplar, alan adları, webhook'lar, giden kuyruk, engel listesi, loglar |
 | Koruma | Giden spam koruması: Rspamd ile giden tarama, bounce/şikâyet oranında otomatik durdurma, engel cevaplarında sağlayıcı duraklatma, ani hacim uyarısı, saatlik karaliste izleme (Spamhaus DQS dahil), tek tıkla List-Unsubscribe |
 | Diğer | FBL/ARF şikâyet işleme, RFC 2142 yönetici adreslerini (`postmaster@`, `abuse@` ...) `OPERATOR_MAILBOX`'a yönlendirme |
+| Protokoller | İstemci otomatik kurulumu (autoconfig, autodiscover, .mobileconfig), MTA-STS ve TLS-RPT (gelen ve giden), POP3, IMAP CONDSTORE/QRESYNC, ESEARCH, SORT, LIST-EXTENDED/STATUS (#52-#55) |
+| Adresler | Plus addressing (hesap başına açık) ve `catch_all` bayrağı arkasında catch-all (#56) |
+| TTL | Gönderim API'sinde teslim TTL'i, `email.expired`, `Expires:` başlığı, şablon varsayılanları (#57) |
+| F11 kotalar | Hesap kotası (varsayılan 1 GB, admin ayarlar), uygulama toplamı, `452 4.2.2`, %90 uyarısı, IMAP QUOTA, JMAP Quota (#58) |
+| Zamanlama | JMAP gecikmeli gönderim ve geri alma, hesap başına geri alma süresi, SMTP FUTURERELEASE (#59) |
+| Otomasyon | İzin yanıtı (JMAP VacationResponse, RFC 3834) ve JSON filtre kuralları (#60) |
+| Takip | İsteğe bağlı açılma/tıklama takibi, `email.opened`/`email.clicked`, giriş mailleri hiç izlenmez (#61) |
 
 ## Mimari
 
@@ -115,13 +122,15 @@ Release 3 ile canlıda.
   (`sh /mnt/project-files/.secrets/signing/setup.sh`), Claude satırı yok. Migration'lar bir sürüm
   geriye uyumlu kalmalı (deploy geri dönebilsin diye).
 
-## Mevcut durum (16 Aralık 2026)
+## Mevcut durum (18 Aralık 2026)
 
-- **Release 3 canlıda** (`main` = `cc3b57a`, 16 Aralık 08:23Z): F1-F10, IMAP/submission, TLS
-  yenileme, geçiş compose'u, Bulwark JMAP düzeltmeleri, yönetim paneli 2. kısım.
-  Panel: `https://api.mail.bira.pizza/console` (admin ve davetli misafirler).
-- **`dev`'de, sonraki sürümü bekleyen:** `OPERATOR_MAILBOX` yönlendirmesi (#40), karaliste
-  logunda yanlış "temiz" kaydı düzeltmesi (#41).
+- **Release 5 canlıda** (18 Aralık ~11:10Z, PR #51): kurulum sihirbazı, geliştirici davetleri,
+  `/console`, MCP `/mcp` + OAuth. Panel: `https://api.mail.bira.pizza/console`.
+- **`dev`'de, sonraki sürümü bekleyen (18 Aralık):** yeni mail özellikleri #52-#61 (yukarıdaki
+  tabloda Protokoller'den Takip'e). Migration'lar 0023-0029, hepsi ekleme türünde.
+  Sunucuda sürümle birlikte (Batu onayıyla) yapılacaklar: istemci keşfi ve MTA-STS için DNS
+  (`autoconfig`, `autodiscover`, `mta-sts` A/AAAA, `_mta-sts` ve `_smtp._tls` TXT) ve `.env`
+  `DISCOVERY_RULE`; isteğe bağlı POP3 portları. Ayrıntı `deploy/README.md`.
 - **MX hâlâ Stalwart'ta.** Servisin gelen SMTP'si ve IMAP/submission portları sunucuda kapalı;
   giden teslimat da geçişe kadar kapalı. Geçiş planı:
   [MX geçiş planı](https://claude.ai/artifact/5XBHwXDcvbYSZxaA3yzhs5) (her adım Batu onayıyla).
@@ -138,20 +147,12 @@ Release 3 ile canlıda.
 
 Sıra kabaca yukarıdan aşağıya. Açık kararlar her zaman Batu'ya sorulur.
 
-**Dev'de, sürüm bekliyor (kurulum akışı ve MCP):**
-
-- Uygulama özellik bayrakları ve limitler, `@bira.pizza` adres sahipliği, panelde kurulum
-  sihirbazı (`#/setup`, `POST /admin/setup`).
-- Geliştirici davetleri (pass) ve tek panel `/console` (yönetici ve misafir, ekranlar role göre).
-- MCP sunucusu `/mcp`: yönetici, misafir ve uygulama kapsamı; bearer anahtar ya da OAuth
-  (claude.ai özel bağlayıcısı, Claude Desktop/mobil, Claude Code). Ayrıntı README'de.
-
 **Sıradaki işler:**
 
 - **MX geçişi:** Stalwart'tan bizim servise (onaylı adımlarla). Geçişte doğrulanacaklar: Rspamd
   konteyneri sunucuda açılıyor mu, Docker gelen SMTP'de gönderenin gerçek IP'sini koruyor mu (SPF ve
   IP sınırları buna bağlı).
-- **F11 kotalar:** kiracı, uygulama ve hesap bazında ayarlanabilir kotalar.
+- **Release 6:** #52-#61'i içeren release PR'ı ve yukarıdaki DNS/sunucu adımları (Batu onayıyla).
 - **Geliştirici dokümantasyonu:** OpenAPI şeması, 5 dakikalık başlangıç rehberi, Resend'den geçiş
   rehberi.
 - **Operasyon:** R2'ye sunucu dışı yedek (Batu R2'yi açınca `bira-mail-backups` bucket'ı ve yalnızca
@@ -160,8 +161,9 @@ Sıra kabaca yukarıdan aşağıya. Açık kararlar her zaman Batu'ya sorulur.
   kişiler, çift onaylı abonelik, tercih sayfası, suppression'a bağlı List-Unsubscribe, toplu gönderim.
 
 **Daha sonra:** masaüstü uygulaması için token tabanlı giriş, gövdede tam metin arama,
-`jmap_changes` budama, blob çöp toplama, yönlendirmede ARC imzası, MTA-STS ve autoconfig, MTA-STS/DANE
-farkında giden TLS, Stalwart kapatıldıktan sonra eski volume'ların silinmesi.
+`jmap_changes` ve `imap_expunged` budama, blob çöp toplama, yönlendirmede ARC imzası, DANE farkında
+giden TLS, uygulama başına özel takip alan adı, Sieve içe/dışa aktarma, JMAP Blob/WebSocket
+eklentileri, Stalwart kapatıldıktan sonra eski volume'ların silinmesi.
 
 ## Proje belgeleri
 
@@ -171,6 +173,7 @@ farkında giden TLS, Stalwart kapatıldıktan sonra eski volume'ların silinmesi
 | [README](../README.md) | Güncel API başvurusu |
 | [deploy/README.md](../deploy/README.md) | Güncel dağıtım ve geçiş adımları |
 | [MX geçiş planı](https://claude.ai/artifact/5XBHwXDcvbYSZxaA3yzhs5) | Güncel |
+| [Yeni mail özellikleri planı](https://claude.ai/artifact/KAZ3E9Qixx2LfuQfpoKXfb) | Kararlar Y1-Y7; #52-#61 ile uygulandı |
 | [IP itibarı ve ısınma planı](https://claude.ai/artifact/R99CZsxGUk7UirRCPK1MY7) | Güncel |
 | [Proje takibi](https://claude.ai/artifact/KdoT4Gr8zXJevgGb5nPFTT), [Stalwart kurulumu](https://claude.ai/artifact/1QuwwHG95uhVWBcLJ6qztE) | Eski (15 Aralık), yalnızca geçmiş için |
 | [`deprecated/`](../deprecated/) | Eski masaüstü uygulaması ve Stalwart tabanlı backend tasarımı, yalnızca geçmiş için |

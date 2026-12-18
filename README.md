@@ -532,6 +532,98 @@ edilir ya da süresi dolarsa (10 dakikada bir kontrol) uygulamaları askıya al�
 gönderim durur, veri kalır) ve misafir oturumu biter. Davet yeniden açılınca yalnız davet yüzünden
 askıya alınan uygulamalar açılır.
 
+## Mail özellikleri (Aralık 2026)
+
+### İstemci kurulumu ve MTA-STS
+
+Mail istemcileri sunucu ayarlarını kendileri bulur: Thunderbird `GET /mail/config-v1.1.xml` (ve
+`/.well-known/autoconfig/...`), Outlook `POST /autodiscover/autodiscover.xml`, Apple cihazlar
+`GET /mobileconfig?email=ali@bira.pizza` profili. Alan adının MTA-STS politikası
+`https://mta-sts.<alan>/.well-known/mta-sts.txt` adresinden sunulur (`MTA_STS_MODE`
+`none|testing|enforce`, varsayılan `testing`); TLS raporları `tls-reports@<ana alan>` ve
+`POST /tlsrpt` ile alınıp loglanır. Alan adı DNS listesine isteğe bağlı SRV ve
+`_smtp._tls` kayıtları eklendi. Giden tarafta işçi karşı alan adının MTA-STS politikasına uyar
+(`OUTBOUND_MTA_STS`, `enforce` politikada yalnız eşleşen MX ve zorunlu TLS).
+
+### POP3
+
+`POP3_PORT` / `POP3S_PORT` (STLS, USER/PASS, AUTH PLAIN, UIDL, TOP, DELE). POP3 yalnız Gelen
+kutusunu görür; QUIT ile silinenler kutudan kaldırılır.
+
+### IMAP eklentileri
+
+CONDSTORE/QRESYNC (MODSEQ, CHANGEDSINCE, VANISHED), ESEARCH, SEARCHRES, SORT, SORT=DISPLAY,
+LIST-EXTENDED, LIST-STATUS, STATUS=SIZE, CREATE-SPECIAL-USE, QUOTA (aşağıda).
+
+### Plus addressing ve catch-all
+
+`ali+fatura@` adresi `ali@` hesabına gelir, `$plus:fatura` etiketi alır ve üst düzeyde `fatura`
+adlı bir klasör varsa oraya düşer; hesap bu adresle gönderebilir. Hesap başına açık
+(`PATCH /v1/accounts/:id {"plus_addressing": false}` ile kapanır).
+
+Catch-all `catch_all` özellik bayrağının arkasındadır (varsayılan kapalı): `PUT /v1/catch-all
+{"domain", "account_id"}`, `GET /v1/catch-all`, `DELETE /v1/catch-all/:domain`. Bilinmeyen
+adreslere gelen mail o hesaba `$catchall` etiketiyle düşer, daha düşük spam puanında Junk'a gider.
+`bira.pizza` kökünde yalnız `bira` uygulaması catch-all kurabilir.
+
+### Teslim TTL'i
+
+`POST /v1/emails` `ttl` (saniye ya da `30s`, `15m`, `2h`, `1d`; 30 saniye ile 5 gün arası).
+Süresinde teslim edilemeyen alıcılar kuyruktan düşer, durum `expired`, webhook `email.expired`;
+mesaja `Expires:` başlığı eklenir. Şablon varsayılanları: doğrulama kodu 10 dk, şifre sıfırlama
+30 dk, magic link 15 dk (ya da `expires_in_minutes`). Gelen kutulardan hiçbir şey silinmez.
+
+### Kotalar
+
+Hesap kotası: hesabın kendi değeri, yoksa uygulama varsayılanı (`default_quota_bytes`), yoksa
+1 GB; isteğe bağlı uygulama toplamı (`max_storage_bytes`). Kotaları yalnız admin değiştirir:
+`PATCH /admin/apps/:id` ve `PUT /admin/apps/:id/accounts/:accountId/quota {"quota_bytes"}`
+(panelde de var). `GET /v1/accounts/:id` kullanımı `quota` altında döner. Dolu kutuya gelen mail
+`452 4.2.2` ile geçici reddedilir (gönderen yeniden dener); IMAP APPEND `OVERQUOTA`, JMAP
+`overQuota`, REST içe aktarma `507`. %90'da kutuya bir uyarı maili ve `account.quota_warning`
+webhook'u gider (%80'in altına inince yeniden kurulur). IMAP `QUOTA`/`GETQUOTAROOT` ve JMAP
+`urn:ietf:params:jmap:quota` (`Quota/get`, `changes`, `query`) desteklenir.
+
+### Zamanlanmış gönderim ve geri alma
+
+REST API'de `scheduled_at` + yeniden zamanlama/iptal zaten vardı. Mail istemcileri için:
+
+- JMAP: `maxDelayedSend` 30 gün; `EmailSubmission` zarfında `mailFrom.parameters`
+  `HOLDFOR`/`HOLDUNTIL` gönderimi bekletir (`undoStatus: pending`). `undoStatus: canceled` ile
+  güncelleme gönderimi iptal eder; teslimat başladıysa `cannotUnsend`.
+- Gönderimi geri alma süresi: `PATCH /v1/accounts/:id {"send_delay_seconds": 0-300}`. Açıkken her
+  JMAP gönderimi bu kadar bekler ve bu sürede geri alınabilir.
+- SMTP submission `FUTURERELEASE` (RFC 4865) ilan eder: `MAIL FROM:<…> HOLDFOR=3600` ya da
+  `HOLDUNTIL=2026-12-24T09:00:00Z`.
+
+### Otomatik yanıt ve kurallar
+
+İzin yanıtı: `GET/PUT /v1/accounts/:id/vacation` (`enabled`, `from_date`, `to_date`, `subject`,
+`text_body`, `html_body`) ve JMAP `VacationResponse`. RFC 3834 korumaları: liste, bülten, robot,
+otomatik yanıt, Junk ve kişiye yazılmamış (Bcc) maillere yanıt yok; aynı gönderene 7 günde bir.
+
+Filtre kuralları: `GET/PUT /v1/accounts/:id/rules` (PUT tüm sıralı listeyi yazar). Kural:
+`conditions` (`from`, `to`, `cc`, `subject`, `list_id`, `header`, `size`; `contains`,
+`not_contains`, `equals`, `not_equals`, `starts_with`, `ends_with`, `exists`, `gt`, `lt`),
+`match: all|any`, `actions` (`move`, `mark_read`, `flag`, `add_keyword`, `junk`, `discard`,
+`forward`), `stop`. Kurallar Junk olmayan gelen maillere uygulanır; `forward` için `forwarding`
+özelliği gerekir.
+
+```json
+[{ "name": "faturalar",
+   "conditions": [{ "field": "from", "op": "ends_with", "value": "@banka.com.tr" }],
+   "actions": [{ "type": "move", "mailbox": "Faturalar" }, { "type": "mark_read" }] }]
+```
+
+### Açılma ve tıklama takibi
+
+Varsayılan kapalı. Gönderim başına `tracking: {"opens": true, "clicks": true}` ya da uygulama
+varsayılanı (`PATCH /admin/apps/:id {"tracking": {...}}`). Yalnız HTML gövdede: linkler
+`/t/c/<imzalı token>` üzerinden yönlenir, `/t/o/<token>` piksel eklenir (`mailto:`,
+`data-no-track` ve abonelikten çıkma linkleri değişmez). Olaylar `opened`/`clicked`, webhook'lar
+`email.opened`/`email.clicked` (`machine: true` tarayıcı/güvenlik tarayıcısı şüphesi). Kod ya da
+giriş linki taşıyan mailler (doğrulama, şifre sıfırlama, magic link, davet) hiçbir zaman izlenmez.
+
 ## Admin paneli ve loglar
 
 Panel: `https://api.mail.bira.pizza/console` (eski `/admin/ui` buraya yönlenir). Admin ve misafirler
