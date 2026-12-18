@@ -31,6 +31,8 @@ Servisin dört kullanım alanı var:
 Kullanıcılar Batu ve arkadaşlarıdır. Güvenlik hedefi kiracı izolasyonudur; dışarıya açık SaaS,
 faturalama ve yabancı müşteri güvenliği kapsam dışıdır.
 
+Lisans: servis [AGPL-3.0-only](../LICENSE), SDK (`sdk/`) [MIT](../sdk/LICENSE).
+
 ## Temel kavramlar
 
 | Kavram | Açıklama |
@@ -115,7 +117,7 @@ Release 3 ile canlıda.
 - **CI/CD:** `ci.yml` (lint, typecheck, test) PR'larda ve `dev`'de; `deploy.yml` `main`'de: CI →
   GHCR imajı → SSH ile `deploy.sh` → sağlık kontrolü, başarısızsa önceki imaja otomatik dönüş.
 - **Sunucuda:** `/server/services/biramail` altında Compose projesi (app, kendi PostgreSQL 16'sı,
-  Rspamd, Redis). Mail portları MX geçişine kadar yalnızca `127.0.0.1:12xxx` üzerinde.
+  Rspamd + kendi DNS resolver'ı unbound, Redis). Mail portları MX geçişine kadar yalnızca `127.0.0.1:12xxx` üzerinde.
 - **Yedek:** her gece Postgres + blob anlık görüntüsü `/server/backups/biramail`'e, pazar günleri
   geri yükleme denemesi, 5 dakikada bir watchdog. Sunucu dışı kopya (Cloudflare R2) henüz yok.
 - **Commit kuralları:** commit'ler Batu Yılmazer kimliğiyle ve proje imza anahtarıyla imzalı

@@ -333,7 +333,10 @@ tekrar dener), `reject` `550 5.7.1`. Sonuç `X-Spam`, `X-Spam-Score`, `X-Rspamd-
 `X-Rspamd-Symbols` başlıklarıyla yazılır; gönderenin koyduğu aynı adlı başlıklar silinir. Rspamd
 cevap vermezse ya da hata verirse (`RSPAMD_TIMEOUT_MS`, 15 sn) mail taranmadan kabul edilir.
 Üretimde Rspamd ve Redis aynı compose yığınında yan konteyner olarak çalışır, dışarıya port açmaz;
-greylisting kapalıdır.
+greylisting kapalıdır. Rspamd DNS sorgularını kendi yanındaki özyinelemeli resolver'a (unbound)
+sorar, çünkü DNS kara listeleri (Spamhaus, DNSWL, URIBL) büyük paylaşımlı resolver'lardan gelen
+sorguları reddeder. Compose `.env`'inde `SPAMHAUS_DQS_KEY` varsa Spamhaus kuralları DQS üzerinden
+çalışır (ücretsiz anahtar, ZRD ve AuthBL dahil).
 
 ### Yönlendirme
 
@@ -667,3 +670,12 @@ npm run lint && npm run typecheck && npm test
 
 Şema değişikliği: `src/db/schema.ts`'i düzenle, `npm run db:generate` ile migration üret ve commit'le.
 Servis açılışta bekleyen migration'ları kendisi uygular (`npm run db:migrate` ile elle de çalıştırılabilir).
+
+## Lisans
+
+Servis [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only) ile lisanslıdır.
+SDK (`sdk/`) ise [MIT](sdk/LICENSE) lisanslıdır; SDK'yı kullanan uygulamalar kendi lisanslarını özgürce seçebilir.
+
+AGPL'in 13. maddesi gereği, servisi değiştirip ağ üzerinden başkalarına sunuyorsanız
+kullanıcılarına değiştirilmiş sürümün kaynak koduna erişim imkânı vermeniz gerekir.
+Bu servisin kaynak kodu: <https://github.com/batuyilmazer/birapizza-mail>
