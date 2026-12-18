@@ -77,6 +77,32 @@ const baseEmail = {
    * one recipient, since the link names who unsubscribes.
    */
   unsubscribe: z.boolean().optional(),
+  /**
+   * Delivery TTL: seconds, or `30s`/`15m`/`2h`/`1d`. Recipients not delivered within it (counted
+   * from `scheduled_at` when given) are dropped with `email.expired`; the message also gets an
+   * `Expires:` header (RFC 4021).
+   */
+  ttl: z
+    .union([
+      z.number().int(),
+      z.string().regex(/^\d+(s|m|h|d)$/, 'seconds or a duration like 15m, 2h, 1d'),
+    ])
+    .optional(),
+}
+
+/** RFC 5322 date-time in UTC. */
+const rfc5322Date = (d: Date) => d.toUTCString().replace('GMT', '+0000')
+
+const TTL_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400 }
+/** Shortest and longest delivery TTL. The queue gives up after 5 days anyway. */
+export const MIN_TTL_SECONDS = 30
+export const MAX_TTL_SECONDS = 5 * 86_400
+
+/** `ttl` in seconds. */
+export function ttlSeconds(ttl: number | string): number {
+  if (typeof ttl === 'number') return ttl
+  const m = /^(\d+)([smhd])$/.exec(ttl)
+  return Number(m?.[1]) * (TTL_UNITS[m?.[2] ?? 's'] ?? 1)
 }
 
 const needsBody = (e: { html?: string; text?: string }) =>
@@ -144,6 +170,7 @@ export interface BuiltEmail {
   mailFrom: string
   recipients: string[]
   scheduledAt: Date | null
+  expiresAt: Date | null
   summary: {
     fromHeader: string
     subject: string
@@ -220,6 +247,22 @@ export class EmailService {
       if (scheduledAt.getTime() <= now) scheduledAt = null
     }
 
+    let expiresAt: Date | null = null
+    if (input.ttl !== undefined) {
+      const seconds = ttlSeconds(input.ttl)
+      if (!Number.isFinite(seconds) || seconds < MIN_TTL_SECONDS || seconds > MAX_TTL_SECONDS) {
+        throw invalid(
+          'ttl',
+          `Between ${MIN_TTL_SECONDS} seconds and ${MAX_TTL_SECONDS / 86_400} days`,
+        )
+      }
+      expiresAt = new Date((scheduledAt ?? this.now()).getTime() + seconds * 1000)
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'expires') delete headers[name]
+      }
+      headers.Expires = rfc5322Date(expiresAt)
+    }
+
     const raw = await new MailComposer({
       from: formatAddress(sender),
       to: to.map(formatAddress),
@@ -245,6 +288,7 @@ export class EmailService {
       mailFrom: sender.address,
       recipients,
       scheduledAt,
+      expiresAt,
       summary: {
         fromHeader: formatAddress(sender),
         subject: input.subject,
@@ -270,6 +314,7 @@ export class EmailService {
       recipients: email.recipients,
       raw: email.raw,
       scheduledAt: email.scheduledAt,
+      expiresAt: email.expiresAt,
       summary: email.summary,
     })
     if (account) {
@@ -498,6 +543,7 @@ export function serializeEmail(
     message_id: m.messageIdHeader,
     created_at: m.createdAt.toISOString(),
     scheduled_at: m.scheduledAt?.toISOString() ?? null,
+    expires_at: m.expiresAt?.toISOString() ?? null,
     last_event: lastEvent,
     ...(recipients
       ? {

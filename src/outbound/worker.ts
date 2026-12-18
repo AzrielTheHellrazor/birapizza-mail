@@ -213,6 +213,10 @@ export class DeliveryWorker {
       .from(outboundMessages)
       .where(eq(outboundMessages.id, first.messageId))
     if (!message) return
+    if (message.expiresAt && message.expiresAt.getTime() <= this.now().getTime()) {
+      await this.expire(message, group, 'TTL reached before delivery')
+      return
+    }
     const raw = await this.o.blobs.get(message.blobId)
     if (!raw) throw new Error(`blob ${message.blobId} missing`)
 
@@ -319,6 +323,15 @@ export class DeliveryWorker {
 
     const status = res.outcome === 'ok' ? 'delivered' : bounced ? 'bounced' : 'queued'
     const delay = RETRY_SCHEDULE[Math.min(attempts - 1, RETRY_SCHEDULE.length - 1)] ?? 3600
+    // A retry that would come after the delivery TTL will not happen: expire now.
+    if (
+      status === 'queued' &&
+      message.expiresAt &&
+      now.getTime() + delay * 1000 >= message.expiresAt.getTime()
+    ) {
+      await this.expire(message, [r], `TTL reached; last: ${res.response}`, attempts, mxHost)
+      return
+    }
     await this.o.db.transaction(async (tx) => {
       await tx
         .update(outboundRecipients)
@@ -393,6 +406,56 @@ export class DeliveryWorker {
       await this.notifySender(message, r.address, response).catch((err) =>
         this.o.logger.error('bounce notification failed', { error: String(err) }),
       )
+    }
+  }
+
+  /**
+   * Drops recipients whose delivery TTL ran out (`email.expired`). No bounce, no suppression and
+   * no DSN: the sender chose to let the message lapse.
+   */
+  private async expire(
+    message: OutboundMessage,
+    group: OutboundRecipient[],
+    detail: string,
+    attempts?: number,
+    mxHost: string | null = null,
+  ) {
+    const now = this.now()
+    await this.o.db.transaction(async (tx) => {
+      await tx
+        .update(outboundRecipients)
+        .set({
+          status: 'expired',
+          lockedUntil: null,
+          updatedAt: now,
+          lastResponse: detail.slice(0, 1000),
+          ...(attempts !== undefined ? { attempts, mxHost } : {}),
+        })
+        .where(
+          inArray(
+            outboundRecipients.id,
+            group.map((r) => r.id),
+          ),
+        )
+      await recordEmailEvents(
+        tx,
+        group.map((r) => ({
+          appId: message.appId,
+          messageId: message.id,
+          recipient: r.address,
+          type: 'expired',
+          detail: detail.slice(0, 1000),
+        })),
+      )
+    })
+    for (const r of group) {
+      this.o.logger.info('outbound expired', {
+        app_id: message.appId,
+        message_id: message.id,
+        to: r.address,
+        recipient_domain: r.domain,
+        expires_at: message.expiresAt?.toISOString(),
+      })
     }
   }
 

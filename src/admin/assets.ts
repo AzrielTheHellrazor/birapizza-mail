@@ -89,7 +89,7 @@ button.danger{background:var(--err);border-color:var(--err)}
 button.link{background:none;border:none;color:var(--muted);padding:0}
 .badge{display:inline-block;padding:0 .45rem;border-radius:99px;font-size:.78rem;border:1px solid currentColor}
 .l-info,.s-delivered,.s-active{color:var(--ok)}.l-warn,.s-queued,.s-paused{color:var(--warn)}
-.l-error,.s-bounced,.s-suspended{color:var(--err)}.s-suppressed,.s-canceled{color:var(--muted)}
+.l-error,.s-bounced,.s-suspended{color:var(--err)}.s-suppressed,.s-canceled,.s-expired{color:var(--muted)}
 .muted{color:var(--muted)}label.row{flex-direction:row;color:var(--fg)}.error{color:var(--err)}.row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
 pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 .more{margin-top:.8rem}
@@ -107,7 +107,7 @@ export const PANEL_JS = `'use strict'
 const $main = document.getElementById('main')
 const LEVELS = ['info', 'warn', 'error']
 const CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'imap', 'system']
-const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled']
+const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled', 'expired']
 let appsCache = null
 let liveTimer = null
 /** 'admin' or 'guest' (a pass holder); guests call /console/api and see only their apps. */
@@ -489,7 +489,7 @@ async function pageLogs(params) {
 // ---------------------------------------------------------------- per-app (acts as the app)
 
 const appApi = (appId, method, path, body) => api(method, '/apps/' + appId + '/v1' + path, body)
-const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.complained', 'email.received']
+const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.received']
 const addrList = (list) => (list || []).map((a) => a.name ? a.name + ' <' + a.email + '>' : a.email).join(', ')
 const showSecret = (label, value, boxId) => {
   const box = document.getElementById(boxId || 'secret')

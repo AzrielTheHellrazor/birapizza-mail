@@ -24,7 +24,9 @@ const AccountQuery = z.object({
 
 const OutboundQuery = z.object({
   app_id: z.uuid().optional(),
-  status: z.enum(['queued', 'delivered', 'bounced', 'suppressed', 'canceled']).optional(),
+  status: z
+    .enum(['queued', 'delivered', 'bounced', 'suppressed', 'canceled', 'expired'])
+    .optional(),
   q: z.string().trim().min(1).max(200).optional(),
   /** Cursor: `next_before` of the previous page (ISO time of the last row). */
   before: z.iso.datetime({ offset: true }).optional(),

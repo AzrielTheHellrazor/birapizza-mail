@@ -9,6 +9,29 @@ const TemplateRef = z.object({
   language: z.enum(LANGUAGES).optional(),
 })
 
+/** Delivery TTL defaults (seconds) for templates whose content goes stale. */
+const TEMPLATE_TTL: Record<string, number> = {
+  verification_code: 10 * 60,
+  password_reset: 30 * 60,
+  magic_link: 15 * 60,
+}
+
+/**
+ * Default delivery TTL of a template: its `expires_in_minutes` when given (the link or code is
+ * dead after that anyway), else the template's default. At least a minute.
+ */
+export function templateTtl(
+  name: string,
+  variables: Record<string, unknown> | undefined,
+): number | undefined {
+  const minutes = variables?.expires_in_minutes
+  if (typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0) {
+    // The send API takes at most 5 days.
+    return Math.min(5 * 86_400, Math.max(60, Math.round(minutes * 60)))
+  }
+  return TEMPLATE_TTL[name]
+}
+
 /**
  * Turns `{ template: { name, variables, language } }` in a send request into `subject`, `html` and
  * `text` before the normal validation runs. A `subject` given in the request wins.
@@ -36,7 +59,14 @@ export function expandTemplate(raw: unknown, appName: string, ctx: z.RefinementC
       language: ref.data.language as Language | undefined,
       appName,
     })
-    return { ...rest, subject: rest.subject ?? out.subject, html: out.html, text: out.text }
+    const ttl = rest.ttl ?? templateTtl(ref.data.name, ref.data.variables)
+    return {
+      ...rest,
+      subject: rest.subject ?? out.subject,
+      html: out.html,
+      text: out.text,
+      ...(ttl !== undefined ? { ttl } : {}),
+    }
   } catch (err) {
     if (!(err instanceof TemplateError)) throw err
     for (const i of err.issues) {
