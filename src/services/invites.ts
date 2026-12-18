@@ -11,6 +11,7 @@ import {
 } from '../db/schema.js'
 import { sha256Hex } from '../lib/crypto.js'
 import { ApiError, notFound } from '../lib/errors.js'
+import { assertFeature } from '../lib/features.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import { type Language, render } from '../templates/index.js'
 import { sendSecret } from '../templates/send.js'
@@ -191,6 +192,7 @@ export class InviteService {
     try {
       const [app] = await this.db.select().from(apps).where(eq(apps.id, claimed.appId))
       if (app?.status !== 'active') throw invalidInvite()
+      assertFeature(app, 'invites')
       const localPart = input.localPart ?? claimed.localPart
       if (!localPart) {
         throw new ApiError(400, 'validation_error', 'local_part is required for this invite')

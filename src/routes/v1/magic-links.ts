@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { requireFeature } from '../../lib/features.js'
 import { parseBody } from '../../lib/validation.js'
 import {
   LINK_PLACEHOLDER,
@@ -49,6 +50,7 @@ const VerifyBody = z.object({ token: z.string().min(16).max(200) })
 /** `/v1/magic-links`: passwordless sign-in for the calling app's users. */
 export function v1MagicLinkRoutes(links: MagicLinkService) {
   return new Hono<AppEnv>()
+    .use(requireFeature('magic_links'))
     .post('/', async (c) => {
       const b = await parseBody(c, CreateBody)
       const link = await links.create(c.get('app'), {

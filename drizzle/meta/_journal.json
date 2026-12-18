@@ -127,6 +127,41 @@
       "when": 1797419655227,
       "tag": "0017_app_base_domain_access",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797420851343,
+      "tag": "0018_app_features",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797421137394,
+      "tag": "0019_base_addresses",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797426853692,
+      "tag": "0020_passes",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797427405780,
+      "tag": "0021_pass_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797585357076,
+      "tag": "0022_oauth",
+      "breakpoints": true
     }
   ]
 }

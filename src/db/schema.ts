@@ -17,6 +17,44 @@ import {
 
 export const appStatus = pgEnum('app_status', ['active', 'suspended'])
 
+export const passStatus = pgEnum('pass_status', ['active', 'suspended', 'revoked'])
+
+/**
+ * A developer invite ("Geliştirici daveti"): lets a guest open apps of their own in the console,
+ * within the ceilings set here. The code is bound to the guest's email on first login; later
+ * logins go by magic link to that email.
+ */
+export const passes = pgTable('passes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** SHA-256 of the code; the code is shown once. */
+  codeHash: text('code_hash').notNull().unique(),
+  /** First characters of the code, to tell passes apart in lists. */
+  codeHint: text('code_hint').notNull(),
+  note: text('note'),
+  /** Set on the first login; lowercase. */
+  email: text('email').unique(),
+  boundAt: timestamp('bound_at', { withTimezone: true }),
+  /** 1 = single-app pass. */
+  maxApps: integer('max_apps').notNull().default(1),
+  /** Features the guest may turn on in their apps (missing = not allowed). */
+  features: jsonb('features').$type<Record<string, boolean>>().notNull().default({}),
+  maxDailySendLimit: integer('max_daily_send_limit').notNull().default(200),
+  /** Per app; null = no ceiling. */
+  maxAccounts: integer('max_accounts'),
+  /** May hold `<local>@<MAIL_BASE_DOMAIN>` send addresses. */
+  baseDomainAccess: boolean('base_domain_access').notNull().default(false),
+  status: passStatus('status').notNull().default('active'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => sql`now()`),
+})
+
+export type Pass = typeof passes.$inferSelect
+
 /** A tenant: one of Batu's applications using the mail service. */
 export const apps = pgTable('apps', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -31,6 +69,17 @@ export const apps = pgTable('apps', {
   status: appStatus('status').notNull().default('active'),
   /** May open and send from `<local>@<MAIL_BASE_DOMAIN>` addresses (granted by an admin). */
   baseDomainAccess: boolean('base_domain_access').notNull().default(false),
+  /**
+   * Explicit feature switches (`src/lib/features.ts`). A feature missing from the map is on;
+   * read it through `appFeatures()`.
+   */
+  features: jsonb('features').$type<Record<string, boolean>>().notNull().default({}),
+  /** Most mailbox accounts the app may hold; null = no limit. */
+  maxAccounts: integer('max_accounts'),
+  /** The guest pass the app was opened with; null = the admin's. */
+  ownerPassId: uuid('owner_pass_id').references(() => passes.id, { onDelete: 'restrict' }),
+  /** Suspended because its pass was suspended, revoked or expired (undone with the pass). */
+  suspendedByPass: boolean('suspended_by_pass').notNull().default(false),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
   /**
@@ -598,3 +647,98 @@ export const logEvents = pgTable(
 )
 
 export type LogEvent = typeof logEvents.$inferSelect
+
+/**
+ * A send address an app holds on the shared base domain (`<local_part>@<MAIL_BASE_DOMAIN>`,
+ * e.g. `noreply@bira.pizza`). Apps with `base_domain_access` must hold an address (or have an
+ * account there) to send from it, so two apps cannot use the same base domain address.
+ */
+export const baseAddresses = pgTable(
+  'base_addresses',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    localPart: text('local_part').notNull().unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('base_addresses_app_id_idx').on(t.appId)],
+)
+
+export type BaseAddress = typeof baseAddresses.$inferSelect
+
+/**
+ * Bearer tokens a guest makes in the console for MCP clients (`bmg_<id>_<secret>`). They act as
+ * the guest, so they stop working when the pass is not usable. Only a hash is stored.
+ */
+export const passTokens = pgTable(
+  'pass_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    passId: uuid('pass_id')
+      .notNull()
+      .references(() => passes.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    prefix: text('prefix').notNull().unique(),
+    keyHash: text('key_hash').notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('pass_tokens_pass_id_idx').on(t.passId)],
+)
+
+export type PassToken = typeof passTokens.$inferSelect
+
+/**
+ * OAuth clients of the MCP server (claude.ai, Claude Desktop, ...): registered with Dynamic
+ * Client Registration (`id` = `bmc_...`) or known by their Client ID Metadata Document
+ * (`id` = the document's https URL, metadata cached).
+ */
+export const oauthClients = pgTable('oauth_clients', {
+  id: text('id').primaryKey(),
+  /** `dcr` or `cimd`. */
+  kind: text('kind').notNull(),
+  name: text('name'),
+  redirectUris: jsonb('redirect_uris').$type<string[]>().notNull(),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type OAuthClient = typeof oauthClients.$inferSelect
+
+/**
+ * One OAuth authorization of an MCP client: who allowed it (admin or a guest's pass), which scope
+ * (everything they manage, or one app), and its current code / access / refresh token hashes.
+ * Refresh rotates both tokens; revoking the row ends the connection.
+ */
+export const oauthGrants = pgTable(
+  'oauth_grants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => oauthClients.id, { onDelete: 'cascade' }),
+    clientName: text('client_name'),
+    redirectUri: text('redirect_uri').notNull(),
+    /** `admin` or `guest`: whose rights the token carries. */
+    role: text('role').notNull(),
+    passId: uuid('pass_id').references(() => passes.id, { onDelete: 'cascade' }),
+    /** Set = the token acts as this one app only. */
+    appId: uuid('app_id').references(() => apps.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').unique(),
+    codeChallenge: text('code_challenge'),
+    codeExpiresAt: timestamp('code_expires_at', { withTimezone: true }),
+    accessHash: text('access_hash').unique(),
+    accessExpiresAt: timestamp('access_expires_at', { withTimezone: true }),
+    refreshHash: text('refresh_hash').unique(),
+    refreshExpiresAt: timestamp('refresh_expires_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('oauth_grants_pass_id_idx').on(t.passId)],
+)
+
+export type OAuthGrant = typeof oauthGrants.$inferSelect

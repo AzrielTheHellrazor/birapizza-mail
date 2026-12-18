@@ -2,39 +2,64 @@
 // The script builds all DOM with textContent (never innerHTML with data), and the page is
 // served with a CSP that allows only these same-origin files.
 
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 
-export function loginHtml(error?: string): string {
+export function loginHtml(opts: { error?: string; info?: string; next?: string } = {}): string {
+  const next = opts.next ? `<input type="hidden" name="next" value="${escapeHtml(opts.next)}">` : ''
+  const msg = opts.error
+    ? `<p class="error">${escapeHtml(opts.error)}</p>`
+    : opts.info
+      ? `<p class="ok">${escapeHtml(opts.info)}</p>`
+      : ''
   return `<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>biramail admin · giriş</title><link rel="stylesheet" href="/admin/ui/app.css"></head>
-<body class="login"><form method="post" action="/admin/ui/login" class="card login-card">
-<h1>biramail admin</h1>
-${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
-<label>Admin token<input type="password" name="token" autocomplete="current-password" required autofocus></label>
+<title>biramail · giriş</title><link rel="stylesheet" href="/console/app.css"></head>
+<body class="login"><div class="login-col">
+<h1>biramail</h1>
+${msg}
+<form method="post" action="/console/login/email" class="card login-card">
+<h2>E-posta ile giriş</h2>${next}
+<p class="muted">Davetini daha önce kullandıysan e-postana giriş bağlantısı gönderilir.</p>
+<label>E-posta<input type="email" name="email" autocomplete="email" required></label>
+<button type="submit">Bağlantı gönder</button>
+</form>
+<form method="post" action="/console/login/pass" class="card login-card">
+<h2>Davet kodu ile ilk giriş</h2>${next}
+<p class="muted">Kod bu e-postaya bağlanır; sonraki girişler e-posta bağlantısıyla olur.</p>
+<label>Davet kodu<input name="code" autocomplete="off" required placeholder="BIRA-XXXX-XXXX-XXXX-XXXX"></label>
+<label>E-posta<input type="email" name="email" autocomplete="email" required></label>
 <button type="submit">Giriş</button>
-</form></body></html>`
+</form>
+<details class="card login-card"><summary>Yönetici girişi</summary>
+<form method="post" action="/console/login/admin" class="login-card">${next}
+<label>Admin token<input type="password" name="token" autocomplete="current-password" required></label>
+<button type="submit">Giriş</button>
+</form></details>
+</div></body></html>`
 }
 
 export const PANEL_HTML = `<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>biramail admin</title><link rel="stylesheet" href="/admin/ui/app.css"></head>
+<title>biramail</title><link rel="stylesheet" href="/console/app.css"></head>
 <body>
 <header>
   <strong>biramail</strong>
   <nav id="nav">
-    <a href="#/">Genel bakış</a>
+    <a href="#/" data-admin>Genel bakış</a>
     <a href="#/apps">Uygulamalar</a>
-    <a href="#/accounts">Hesaplar</a>
-    <a href="#/outbound">Giden kuyruk</a>
-    <a href="#/suppressions">Engel listesi</a>
+    <a href="#/setup">Yeni uygulama</a>
+    <a href="#/accounts" data-admin>Hesaplar</a>
+    <a href="#/outbound" data-admin>Giden kuyruk</a>
+    <a href="#/suppressions" data-admin>Engel listesi</a>
+    <a href="#/passes" data-admin>Geliştirici davetleri</a>
     <a href="#/logs">Loglar</a>
+    <a href="#/mcp">MCP</a>
   </nav>
-  <form method="post" action="/admin/ui/logout"><button class="link">Çıkış</button></form>
+  <form method="post" action="/console/logout"><button class="link">Çıkış</button></form>
 </header>
 <main id="main"></main>
 <div id="toast" hidden></div>
-<script src="/admin/ui/app.js"></script>
+<script src="/console/app.js"></script>
 </body></html>`
 
 export const PANEL_CSS = `
@@ -69,7 +94,12 @@ button.link{background:none;border:none;color:var(--muted);padding:0}
 pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 .more{margin-top:.8rem}
 #toast{position:fixed;bottom:1rem;right:1rem;background:var(--fg);color:var(--bg);padding:.6rem 1rem;border-radius:8px;max-width:480px}
-.login{display:grid;place-items:center;min-height:100vh}.login-card{display:flex;flex-direction:column;gap:.8rem;width:320px}
+.login{display:grid;place-items:center;min-height:100vh}.login-col{display:flex;flex-direction:column;gap:1rem;width:360px;padding:1rem}.login-card{display:flex;flex-direction:column;gap:.8rem}.login-card h2{margin:0}.ok{color:var(--ok)}
+.steps{display:flex;gap:1rem;list-style:none;padding:0;margin:0 0 1rem;flex-wrap:wrap;counter-reset:s}
+.steps li{color:var(--muted);counter-increment:s}.steps li::before{content:counter(s) '. '}
+.steps li.active{color:var(--fg);font-weight:600}.steps li.done{color:var(--ok)}
+.copy{margin:.6rem 0}.copy pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.6rem}
+textarea{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 .secret{padding:.6rem;border:1px dashed var(--warn);border-radius:6px;word-break:break-all}
 `
 
@@ -80,6 +110,11 @@ const CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'imap', 's
 const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled']
 let appsCache = null
 let liveTimer = null
+/** 'admin' or 'guest' (a pass holder); guests call /console/api and see only their apps. */
+let ROLE = 'admin'
+let BASE = '/admin'
+let ME = null
+const isAdmin = () => ROLE === 'admin'
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag)
@@ -104,20 +139,20 @@ function toast(msg) {
   toast.timer = setTimeout(() => { t.hidden = true }, 5000)
 }
 
-async function api(method, path, body) {
-  const res = await fetch('/admin' + path, {
+async function api(method, path, body, quiet) {
+  const res = await fetch(BASE + path, {
     method,
     credentials: 'same-origin',
     headers: { 'x-biramail-ui': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   })
-  if (res.status === 401) { location.href = '/admin/ui/login'; throw new Error('oturum bitti') }
+  if (res.status === 401) { location.href = '/console/login'; throw new Error('oturum bitti') }
   if (res.status === 204) return null
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const e = data.error || {}
-    const msg = (e.message || res.statusText) + (e.details ? ': ' + e.details.map((d) => d.path + ' ' + d.message).join(', ') : '')
-    toast('Hata: ' + msg)
+    const msg = (e.message || res.statusText) + (Array.isArray(e.details) ? ': ' + e.details.map((d) => d.path + ' ' + d.message).join(', ') : '')
+    if (!quiet) toast('Hata: ' + msg)
     throw new Error(msg)
   }
   return data
@@ -177,17 +212,68 @@ async function pageApps() {
   const name = h('input', { placeholder: 'Ad', required: true })
   $main.replaceChildren(
     h('h1', {}, 'Uygulamalar'),
-    h('form', { class: 'filters', onsubmit: async (e) => {
+    isAdmin() ? '' : passSummary(list.length),
+    h('p', {}, h('a', { href: '#/setup' }, 'Sihirbazla yeni uygulama kur →')),
+    isAdmin() ? h('form', { class: 'filters', onsubmit: async (e) => {
       e.preventDefault()
       const r = await api('POST', '/apps', { slug: slug.value.trim(), name: name.value.trim() })
       appsCache = null
       location.hash = '#/apps/' + r.app.id
-    } }, h('label', {}, 'Yeni uygulama', slug), h('label', {}, ' ', name), h('button', {}, 'Oluştur')),
+    } }, h('label', {}, 'Yeni uygulama', slug), h('label', {}, ' ', name), h('button', {}, 'Oluştur')) : '',
     table(['Slug', 'Ad', 'Alan adı', 'Durum', 'Günlük limit', 'Oluşturma'], list.map((a) =>
       h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + a.id } },
         h('td', {}, a.slug), h('td', {}, a.name), h('td', { class: 'mono' }, a.mail_domain),
         h('td', {}, badge(a.status, 's-' + a.status), ' ', a.sending_paused ? badge('gönderim duraklatıldı', 's-paused') : ''),
         h('td', {}, a.daily_send_limit), h('td', {}, fmtTime(a.created_at))))),
+  )
+}
+
+const FEATURE_LABELS = {
+  mailboxes: 'Posta kutuları ve gelen posta',
+  mail_access: 'JMAP / IMAP / SMTP girişi',
+  forwarding: 'Yönlendirme',
+  invites: 'Davet kodları',
+  magic_links: 'Magic link',
+  templates: 'Şablonlar',
+  webhooks: "Webhook'lar",
+  custom_domains: 'Özel alan adları',
+}
+
+/** The guest's pass limits, shown on their screens. */
+function passSummary(appCount) {
+  const p = ME && ME.pass
+  if (!p) return ''
+  const on = Object.keys(FEATURE_LABELS).filter((f) => p.features[f]).map((f) => FEATURE_LABELS[f])
+  return h('div', { class: 'card row' },
+    h('strong', {}, 'Davetin: '),
+    h('span', {}, appCount + '/' + p.max_apps + ' uygulama'),
+    h('span', {}, 'günlük limit tavanı ' + p.max_daily_send_limit),
+    h('span', {}, 'hesap tavanı ' + (p.max_accounts ?? 'yok')),
+    p.base_domain_access ? h('span', {}, '@' + (appsCache?.[0]?.base_domain || '') + ' adresleri açık') : '',
+    p.expires_at ? h('span', {}, 'bitiş ' + fmtTime(p.expires_at)) : '',
+    h('span', { class: 'muted' }, 'özellikler: ' + (on.join(', ') || '-')))
+}
+
+/** Features a guest may switch on (all for the admin). */
+const allowedFeature = (f) => isAdmin() || Boolean(ME && ME.pass && ME.pass.features[f])
+
+function featuresForm(a, reload) {
+  const boxes = Object.keys(FEATURE_LABELS).map((f) => {
+    const box = h('input', { type: 'checkbox', name: f, disabled: !allowedFeature(f) })
+    box.checked = a.features[f] !== false
+    return box
+  })
+  const ceiling = !isAdmin() && ME.pass.max_accounts !== null ? ME.pass.max_accounts : null
+  const max = h('input', { type: 'number', min: 0, max: ceiling ?? undefined, placeholder: ceiling === null ? 'sınırsız' : 'en fazla ' + ceiling, value: a.max_accounts ?? '' })
+  return h('form', { class: 'card', onsubmit: async (e) => {
+    e.preventDefault()
+    const features = Object.fromEntries(boxes.filter((b) => !b.disabled).map((b) => [b.name, b.checked]))
+    await api('PATCH', '/apps/' + a.id, { features, max_accounts: max.value === '' ? null : Number(max.value) })
+    toast('Özellikler kaydedildi'); reload()
+  } },
+    h('h2', {}, 'Özellikler ve limitler'),
+    h('div', { class: 'row' }, ...boxes.map((b) => h('label', { class: 'row' }, b, ' ' + FEATURE_LABELS[b.name]))),
+    h('div', { class: 'row' }, h('label', {}, 'En fazla hesap', max), h('button', {}, 'Kaydet')),
   )
 }
 
@@ -205,20 +291,23 @@ async function pageApp(id) {
     h('div', { class: 'row card' },
       badge(a.status, 's-' + a.status),
       a.sending_paused ? badge('gönderim duraklatıldı: ' + (a.sending_paused_reason || ''), 's-paused') : '',
-      h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { status: a.status === 'active' ? 'suspended' : 'active' }); appsCache = null; reload() } }, a.status === 'active' ? 'Askıya al' : 'Etkinleştir'),
-      a.sending_paused
+      a.suspended_by_pass ? badge('davet askıda', 's-suspended') : '',
+      !isAdmin() ? '' : h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { status: a.status === 'active' ? 'suspended' : 'active' }); appsCache = null; reload() } }, a.status === 'active' ? 'Askıya al' : 'Etkinleştir'),
+      !isAdmin() ? '' : a.sending_paused
         ? h('button', { class: 'secondary', onclick: async () => { await api('POST', '/apps/' + id + '/resume'); reload() } }, 'Gönderimi sürdür')
         : h('button', { class: 'secondary', onclick: async () => { const reason = prompt('Duraklatma nedeni?') || undefined; await api('POST', '/apps/' + id + '/pause', { reason }); reload() } }, 'Gönderimi duraklat'),
       h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); await api('PATCH', '/apps/' + id, { daily_send_limit: Number(limit.value) }); toast('Limit kaydedildi'); reload() } },
         h('label', {}, 'Günlük gönderim limiti', limit), h('button', {}, 'Kaydet')),
-      a.base_domain && a.mail_domain !== a.base_domain
+      a.base_domain && a.mail_domain !== a.base_domain && (isAdmin() || ME.pass.base_domain_access)
         ? h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { base_domain_access: !a.base_domain_access }); toast('Kaydedildi'); reload() } },
           a.base_domain_access ? '@' + a.base_domain + ' iznini kaldır' : '@' + a.base_domain + ' adreslerine izin ver')
         : '',
-      h('a', { href: '#/accounts?app_id=' + id }, 'Hesaplar'),
-      h('a', { href: '#/outbound?app_id=' + id }, 'Giden'),
+      isAdmin() ? h('a', { href: '#/accounts?app_id=' + id }, 'Hesaplar') : '',
+      isAdmin() ? h('a', { href: '#/outbound?app_id=' + id }, 'Giden') : '',
+      isAdmin() && a.owner_pass_id ? h('a', { href: '#/passes/' + a.owner_pass_id }, 'Davet') : '',
       h('a', { href: '#/logs?app_id=' + id }, 'Loglar'),
     ),
+    featuresForm(a, reload),
     h('h2', {}, 'API anahtarları'),
     h('form', { class: 'filters', onsubmit: async (e) => {
       e.preventDefault()
@@ -407,8 +496,13 @@ const showSecret = (label, value, boxId) => {
 }
 
 async function appSections(id, a) {
+  // Sections of disabled features are left out: their routes answer 403.
+  const on = (f) => a.features[f] !== false
+  const empty = (k) => Promise.resolve({ [k]: [] })
   const [{ accounts }, { domains }, { webhooks }] = await Promise.all([
-    appApi(id, 'GET', '/accounts?limit=200'), appApi(id, 'GET', '/domains'), appApi(id, 'GET', '/webhooks'),
+    on('mailboxes') ? appApi(id, 'GET', '/accounts?limit=200') : empty('accounts'),
+    on('custom_domains') ? appApi(id, 'GET', '/domains') : empty('domains'),
+    on('webhooks') ? appApi(id, 'GET', '/webhooks') : empty('webhooks'),
   ])
   const reload = () => pageApp(id)
 
@@ -479,7 +573,29 @@ async function appSections(id, a) {
           h('button', { class: 'danger', onclick: async () => { if (!confirm(w.url + ' silinsin mi?')) return; await appApi(id, 'DELETE', '/webhooks/' + w.id); reload() } }, 'Sil')))))
       : h('p', { class: 'muted' }, 'Webhook yok.'),
   ]
-  return [...accountsSection, ...domainsSection, ...webhooksSection]
+  // Send addresses on the shared base domain
+  const baseAccess = a.base_domain_access && a.base_domain && a.base_domain !== a.mail_domain
+  const { addresses } = baseAccess ? await appApi(id, 'GET', '/addresses') : { addresses: [] }
+  const newAddr = h('input', { placeholder: 'noreply', required: true })
+  const addressesSection = [
+    h('h2', {}, '@' + a.base_domain + ' gönderim adresleri'),
+    h('form', { class: 'filters', onsubmit: async (e) => {
+      e.preventDefault()
+      await appApi(id, 'POST', '/addresses', { local_part: newAddr.value.trim() })
+      reload()
+    } }, h('label', {}, 'Adres ayır', newAddr), h('span', { class: 'muted' }, '@' + a.base_domain), h('button', {}, 'Ayır')),
+    addresses.length
+      ? table(['Adres', 'Ayrılma', ''], addresses.map((x) => h('tr', {},
+        h('td', { class: 'mono' }, x.address), h('td', {}, fmtTime(x.created_at)),
+        h('td', {}, h('button', { class: 'danger', onclick: async () => { if (!confirm(x.address + ' bırakılsın mı?')) return; await appApi(id, 'DELETE', '/addresses/' + x.id); reload() } }, 'Bırak')))))
+      : h('p', { class: 'muted' }, 'Ayrılmış adres yok. Bu uygulamanın @' + a.base_domain + ' hesapları da gönderim adresi sayılır.'),
+  ]
+  return [
+    ...(baseAccess ? addressesSection : []),
+    ...(on('mailboxes') ? accountsSection : []),
+    ...(on('custom_domains') ? domainsSection : []),
+    ...(on('webhooks') ? webhooksSection : []),
+  ]
 }
 
 async function pageDomain(appId, domainId) {
@@ -634,6 +750,308 @@ async function pageWebhook(appId, whId) {
   )
 }
 
+// ---------------------------------------------------------------- setup wizard
+
+const WIZARD_STEPS = ['Uygulama', 'Adresler ve alan adları', 'Limitler ve özellikler', 'Webhook', 'Özet']
+const wizard = { step: 0, data: null, options: null, result: null }
+
+function copyBox(label, text) {
+  return h('div', { class: 'copy' },
+    h('div', { class: 'row' }, h('strong', {}, label),
+      h('button', { class: 'secondary', type: 'button', onclick: async () => { await navigator.clipboard.writeText(text); toast('Kopyalandı') } }, 'Kopyala')),
+    h('pre', { class: 'mono' }, text))
+}
+
+const slugify = (s) => s.toLowerCase().replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/^[^a-z]+/, '').slice(0, 32)
+
+async function pageSetup() {
+  if (!wizard.options) wizard.options = await api('GET', '/setup/options')
+  if (!wizard.data) {
+    const cap = wizard.options.ceilings
+    wizard.data = { name: '', slug: '', base_addresses: [], custom_domains: [], features: Object.fromEntries(wizard.options.features.map((f) => [f, !cap || cap.features[f]])),
+      daily_send_limit: wizard.options.defaults.daily_send_limit, max_accounts: wizard.options.defaults.max_accounts, webhook_url: '', webhook_events: ['email.delivered', 'email.bounced', 'email.received'] }
+  }
+  if (wizard.result) return renderSetupResult(wizard.result)
+  const d = wizard.data
+  const base = wizard.options.base_domain
+  const cap = wizard.options.ceilings
+  const steps = h('ol', { class: 'steps' }, WIZARD_STEPS.map((s, i) => h('li', { class: i === wizard.step ? 'active' : i < wizard.step ? 'done' : '' }, s)))
+  const body = h('div', { class: 'card' })
+  const go = (n) => { wizard.step = n; pageSetup() }
+  const nav = (next, label) => h('div', { class: 'row more' },
+    wizard.step > 0 ? h('button', { type: 'button', class: 'secondary', onclick: () => go(wizard.step - 1) }, 'Geri') : '',
+    h('button', { type: 'submit' }, label || 'İleri'),
+    h('button', { type: 'button', class: 'link', onclick: () => { wizard.data = null; wizard.step = 0; location.hash = '#/apps' } }, 'Vazgeç'))
+
+  if (wizard.step === 0) {
+    const name = h('input', { value: d.name, required: true, placeholder: 'Örn. Dükkan' })
+    const slug = h('input', { value: d.slug, required: true, placeholder: 'dukkan' })
+    const status = h('div', { class: 'muted' })
+    let edited = Boolean(d.slug)
+    let timer = null
+    const check = () => { clearTimeout(timer); timer = setTimeout(async () => {
+      if (!slug.value) { status.textContent = ''; return }
+      const r = await api('GET', '/setup/slug?slug=' + encodeURIComponent(slug.value))
+      status.replaceChildren(!r.valid ? h('span', { class: 'error' }, r.message || 'Geçersiz slug')
+        : r.available ? h('span', {}, 'Boş. Birincil adres: ', h('span', { class: 'mono' }, '…@' + r.mail_domain))
+        : h('span', { class: 'error' }, 'Bu slug kullanılıyor'))
+    }, 250) }
+    name.addEventListener('input', () => { if (!edited) { slug.value = slugify(name.value); check() } })
+    slug.addEventListener('input', () => { edited = true; check() })
+    body.append(h('form', { onsubmit: async (e) => {
+      e.preventDefault()
+      const r = await api('GET', '/setup/slug?slug=' + encodeURIComponent(slug.value))
+      if (!r.valid || !r.available) { toast(r.valid ? 'Bu slug kullanılıyor' : (r.message || 'Geçersiz slug')); return }
+      d.name = name.value.trim(); d.slug = slug.value; go(1)
+    } }, h('h2', {}, 'Uygulama bilgisi'),
+      h('div', { class: 'row' }, h('label', {}, 'Ad', name), h('label', {}, 'Slug (değişmez)', slug)), status, nav()))
+    if (d.slug) check()
+  } else if (wizard.step === 1) {
+    const addrs = h('input', { value: d.base_addresses.join(', '), placeholder: 'noreply, destek', size: 40 })
+    const addrStatus = h('div', { class: 'muted' })
+    let timer = null
+    const parseList = (v) => v.split(/[\\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean)
+    const checkAddrs = () => { clearTimeout(timer); timer = setTimeout(async () => {
+      const list = parseList(addrs.value)
+      const res = await Promise.all(list.map((l) => api('GET', '/setup/address?local_part=' + encodeURIComponent(l), undefined, true).catch(() => ({ address: l, invalid: true }))))
+      addrStatus.replaceChildren(...res.map((r) => h('div', {}, h('span', { class: 'mono' }, r.address + ' '),
+        r.invalid ? badge('geçersiz', 's-bounced') : r.available ? badge('boş', 's-active') : badge('alınmış', 's-bounced'))))
+    }, 300) }
+    addrs.addEventListener('input', checkAddrs)
+    const domains = h('textarea', { rows: 3, cols: 40, placeholder: 'ornek.com (satır başına bir alan adı)' })
+    domains.value = d.custom_domains.join('\\n')
+    body.append(h('form', { onsubmit: (e) => {
+      e.preventDefault()
+      d.base_addresses = parseList(addrs.value)
+      d.custom_domains = domains.value.split(/\\s+/).map((x) => x.trim().toLowerCase()).filter(Boolean)
+      if (d.custom_domains.length) d.features.custom_domains = true
+      go(2)
+    } }, h('h2', {}, 'Ek adres ve alan adları (isteğe bağlı)'),
+      h('p', { class: 'muted' }, 'Uygulama her durumda ', h('span', { class: 'mono' }, d.slug + '.' + base), ' alan adını alır.'),
+      !cap || cap.base_domain_access ? h('label', {}, '@' + base + ' gönderim adresleri (virgülle)', addrs) : '',
+      !cap || cap.base_domain_access ? addrStatus : '',
+      !cap || cap.features.custom_domains ? h('label', { class: 'more' }, 'Kendi alan adları', domains) : '',
+      !cap || cap.features.custom_domains ? h('p', { class: 'muted' }, 'Kendi alan adı için DNS kayıtları kurulumdan sonra gösterilir; doğrulama bitmeden de kurulum tamamlanır.') : '',
+      nav()))
+    if (d.base_addresses.length) checkAddrs()
+  } else if (wizard.step === 2) {
+    const boxes = wizard.options.features.map((f) => { const b = h('input', { type: 'checkbox', name: f, disabled: cap && !cap.features[f] }); b.checked = d.features[f] !== false; return b })
+    const limit = h('input', { type: 'number', min: 0, max: cap ? cap.max_daily_send_limit : undefined, value: d.daily_send_limit })
+    const maxCap = cap ? cap.max_accounts : null
+    const max = h('input', { type: 'number', min: 0, max: maxCap ?? undefined, required: maxCap !== null, placeholder: maxCap === null ? 'sınırsız' : 'en fazla ' + maxCap, value: d.max_accounts ?? '' })
+    body.append(h('form', { onsubmit: (e) => {
+      e.preventDefault()
+      for (const b of boxes) d.features[b.name] = b.checked
+      d.daily_send_limit = Number(limit.value); d.max_accounts = max.value === '' ? null : Number(max.value)
+      go(d.features.webhooks ? 3 : 4)
+    } }, h('h2', {}, 'Limitler ve özellikler'),
+      h('div', { class: 'row' }, ...boxes.map((b) => h('label', { class: 'row' }, b, ' ' + (FEATURE_LABELS[b.name] || b.name)))),
+      h('div', { class: 'row more' }, h('label', {}, 'Günlük gönderim limiti', limit), h('label', {}, 'En fazla hesap', max)),
+      h('p', { class: 'muted' }, 'Gönderim her uygulamada açıktır.' + (cap ? ' Gri seçenekleri davetin açmıyor; sınırlar davetindeki tavanlardır.' : '')), nav()))
+  } else if (wizard.step === 3) {
+    const url = h('input', { type: 'url', value: d.webhook_url, placeholder: 'https://… (boş bırakılabilir)', size: 50 })
+    const chosen = new Set(d.webhook_events)
+    const evs = h('div', { class: 'row' }, wizard.options.webhook_events.map((ev) => h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: chosen.has(ev), onchange: (e) => { if (e.target.checked) chosen.add(ev); else chosen.delete(ev) } }), ev)))
+    body.append(h('form', { onsubmit: (e) => { e.preventDefault(); d.webhook_url = url.value.trim(); d.webhook_events = [...chosen]; go(4) } },
+      h('h2', {}, 'Webhook (isteğe bağlı)'), h('label', {}, 'URL', url), h('div', { class: 'more' }, evs), nav()))
+  } else {
+    const on = wizard.options.features.filter((f) => d.features[f])
+    const row = (k, v) => h('tr', {}, h('th', {}, k), h('td', {}, v))
+    body.append(h('form', { onsubmit: async (e) => {
+      e.preventDefault()
+      const payload = { slug: d.slug, name: d.name, features: d.features, daily_send_limit: d.daily_send_limit, max_accounts: d.max_accounts }
+      if (d.base_addresses.length) payload.base_addresses = d.base_addresses
+      if (d.custom_domains.length) payload.custom_domains = d.custom_domains
+      if (d.features.webhooks && d.webhook_url) payload.webhook = { url: d.webhook_url, events: d.webhook_events }
+      wizard.result = await api('POST', '/setup', payload)
+      wizard.data = null; wizard.step = 0; appsCache = null
+      pageSetup()
+    } }, h('h2', {}, 'Özet'),
+      table(['', ''], [
+        row('Uygulama', d.name + ' (' + d.slug + ')'),
+        row('Birincil alan adı', d.slug + '.' + base),
+        row('@' + base + ' adresleri', d.base_addresses.join(', ') || '-'),
+        row('Kendi alan adları', d.custom_domains.join(', ') || '-'),
+        row('Özellikler', on.map((f) => FEATURE_LABELS[f] || f).join(', ') || '-'),
+        row('Günlük limit', d.daily_send_limit),
+        row('En fazla hesap', d.max_accounts ?? 'sınırsız'),
+        row('Webhook', d.features.webhooks && d.webhook_url ? d.webhook_url : '-'),
+      ]), nav(null, 'Kur')))
+  }
+  $main.replaceChildren(h('h1', {}, 'Yeni uygulama kur'), steps, body)
+}
+
+function renderSetupResult(r) {
+  const g = r.guide
+  const done = () => { wizard.result = null; location.hash = '#/apps/' + r.app.id }
+  $main.replaceChildren(
+    h('h1', {}, r.app.name + ' kuruldu ', h('span', { class: 'muted mono' }, r.app.mail_domain)),
+    h('div', { class: 'secret' }, 'API anahtarı yalnız şimdi gösterilir. Kaydetmeden bu sayfadan çıkmayın.'),
+    h('h2', {}, 'API anahtarı ve .env'),
+    copyBox('.env', g.env),
+    r.webhook ? copyBox('Webhook imza anahtarı (BIRAMAIL_WEBHOOK_SECRET)', r.webhook.secret) : '',
+    h('h2', {}, 'Kodunuza ekleyin'),
+    h('p', { class: 'muted' }, 'API Resend ile uyumludur. Gönderen adresi örneklerde ', h('span', { class: 'mono' }, g.from), '. Ayrıntılar: ', h('a', { href: g.docs_url, target: '_blank', rel: 'noopener' }, 'Dev Guide'), '.'),
+    copyBox('TypeScript SDK (@birapizza/mail)', g.snippets.typescript),
+    copyBox('fetch', g.snippets.fetch),
+    copyBox('curl', g.snippets.curl),
+    h('h2', {}, 'Yapay zekâ ile kurun (MCP)'),
+    h('p', { class: 'muted' }, 'MCP adresi: ', h('span', { class: 'mono' }, g.mcp.url), '. Claude Code için:'),
+    copyBox('Claude Code', g.mcp.claude_code),
+    r.domains.length ? h('h2', {}, 'Kendi alan adlarınızın DNS kayıtları') : '',
+    ...r.domains.map((x) => h('div', { class: 'more' },
+      h('strong', {}, x.domain.domain + ' '), h('a', { href: '#/apps/' + r.app.id + '/domains/' + x.domain.id, onclick: () => { wizard.result = null } }, 'doğrula →'),
+      table(['Tür', 'Ad', 'Değer'], x.records.map((rec) => h('tr', {}, h('td', {}, rec.type), h('td', { class: 'mono' }, rec.name), h('td', { class: 'mono wrap' }, (rec.priority ? rec.priority + ' ' : '') + rec.value)))))),
+    h('div', { class: 'row more' }, h('button', { onclick: done }, 'Kaydettim, uygulamaya git')),
+  )
+}
+
+// ---------------------------------------------------------------- developer passes (admin)
+
+function passFields(p) {
+  const f = {
+    note: h('input', { value: p?.note || '', placeholder: 'Kimin için?', size: 30 }),
+    max_apps: h('input', { type: 'number', min: 1, max: 100, value: p?.max_apps ?? 1 }),
+    max_daily_send_limit: h('input', { type: 'number', min: 0, value: p?.max_daily_send_limit ?? 200 }),
+    max_accounts: h('input', { type: 'number', min: 0, placeholder: 'sınırsız', value: p?.max_accounts ?? '' }),
+    base: h('input', { type: 'checkbox' }),
+    expires: h('input', { type: 'date', value: p?.expires_at ? p.expires_at.slice(0, 10) : '' }),
+    boxes: Object.keys(FEATURE_LABELS).map((k) => { const b = h('input', { type: 'checkbox', name: k }); b.checked = p ? Boolean(p.features[k]) : true; return b }),
+  }
+  f.base.checked = Boolean(p?.base_domain_access)
+  f.body = () => ({
+    note: f.note.value.trim() || null,
+    max_apps: Number(f.max_apps.value),
+    max_daily_send_limit: Number(f.max_daily_send_limit.value),
+    max_accounts: f.max_accounts.value === '' ? null : Number(f.max_accounts.value),
+    base_domain_access: f.base.checked,
+    expires_at: f.expires.value ? new Date(f.expires.value + 'T23:59:59').toISOString() : null,
+    features: Object.fromEntries(f.boxes.map((b) => [b.name, b.checked])),
+  })
+  f.view = () => [
+    h('div', { class: 'row' }, h('label', {}, 'Not', f.note), h('label', {}, 'En fazla uygulama', f.max_apps),
+      h('label', {}, 'Günlük limit tavanı', f.max_daily_send_limit), h('label', {}, 'Hesap tavanı (uygulama başına)', f.max_accounts),
+      h('label', {}, 'Son geçerlilik', f.expires)),
+    h('div', { class: 'row more' }, h('label', { class: 'row' }, f.base, ' @' + (appsCache?.[0]?.base_domain || 'ana alan adı') + ' adresleri')),
+    h('div', { class: 'row more' }, h('span', { class: 'muted' }, 'İzin verilen özellikler:'), ...f.boxes.map((b) => h('label', { class: 'row' }, b, ' ' + FEATURE_LABELS[b.name]))),
+  ]
+  return f
+}
+
+const passStatus = (p) => p.status === 'revoked' ? badge('iptal', 's-canceled')
+  : p.status === 'suspended' ? badge('askıda', 's-suspended')
+  : !p.usable ? badge('süresi doldu', 's-suspended') : badge('aktif', 's-active')
+
+async function pagePasses() {
+  await apps()
+  const { passes } = await api('GET', '/passes')
+  const f = passFields(null)
+  $main.replaceChildren(
+    h('h1', {}, 'Geliştirici davetleri'),
+    h('p', { class: 'muted' }, 'Davet kodu alan kişi /console adresinden kendi uygulamalarını buradaki sınırlarla kurar. Kod ilk girişte e-postasına bağlanır.'),
+    h('form', { class: 'card', onsubmit: async (e) => {
+      e.preventDefault()
+      const r = await api('POST', '/passes', f.body())
+      await pagePasses()
+      showSecret('Davet kodu (bir kez gösterilir)', r.code, 'secret-pass')
+    } }, h('h2', {}, 'Yeni davet'), ...f.view(), h('div', { class: 'row more' }, h('button', {}, 'Oluştur'))),
+    h('div', { id: 'secret-pass', class: 'more' }),
+    h('h2', {}, 'Davetler'),
+    passes.length
+      ? table(['Kod', 'Not', 'E-posta', 'Durum', 'Uygulama', 'Bitiş', 'Son giriş'], passes.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/passes/' + p.id } },
+        h('td', { class: 'mono' }, p.code_hint + '…'), h('td', {}, p.note || ''), h('td', { class: 'mono' }, p.email || h('span', { class: 'muted' }, 'kullanılmadı')),
+        h('td', {}, passStatus(p)), h('td', {}, p.apps + '/' + p.max_apps), h('td', {}, fmtTime(p.expires_at)), h('td', {}, fmtTime(p.last_login_at)))))
+      : h('p', { class: 'muted' }, 'Henüz davet yok.'),
+  )
+}
+
+async function pagePass(id) {
+  await apps()
+  const { pass: p, apps: list } = await api('GET', '/passes/' + id)
+  const f = passFields(p)
+  const reload = () => pagePass(id)
+  const setStatus = async (status, ask) => { if (ask && !confirm(ask)) return; await api('PATCH', '/passes/' + id, { status }); appsCache = null; reload() }
+  $main.replaceChildren(
+    h('p', {}, h('a', { href: '#/passes' }, '← Davetler')),
+    h('h1', {}, (p.note || p.code_hint + '…') + ' ', passStatus(p)),
+    h('div', { class: 'row card' },
+      h('span', {}, 'E-posta: ', h('span', { class: 'mono' }, p.email || 'henüz bağlanmadı')),
+      h('span', { class: 'muted' }, 'Oluşturma ' + fmtTime(p.created_at)),
+      p.status === 'active'
+        ? h('button', { class: 'secondary', onclick: () => setStatus('suspended', 'Davet askıya alınsın mı? Uygulamaları da askıya alınır.') }, 'Askıya al')
+        : p.status === 'suspended' ? h('button', { class: 'secondary', onclick: () => setStatus('active') }, 'Etkinleştir') : '',
+      p.status !== 'revoked' ? h('button', { class: 'danger', onclick: () => setStatus('revoked', 'Davet iptal edilsin mi? Uygulamaları askıya alınır, veriler kalır.') }, 'İptal et') : '',
+    ),
+    h('form', { class: 'card more', onsubmit: async (e) => {
+      e.preventDefault()
+      await api('PATCH', '/passes/' + id, f.body())
+      toast('Kaydedildi. Tavanın üstündeki uygulama değerleri tavana çekildi.'); appsCache = null; reload()
+    } }, h('h2', {}, 'Sınırlar'), ...f.view(), h('div', { class: 'row more' }, h('button', {}, 'Kaydet'))),
+    h('h2', {}, 'Uygulamaları'),
+    list.length
+      ? table(['Slug', 'Ad', 'Alan adı', 'Durum', 'Günlük limit'], list.map((a) => h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + a.id } },
+        h('td', {}, a.slug), h('td', {}, a.name), h('td', { class: 'mono' }, a.mail_domain),
+        h('td', {}, badge(a.status, 's-' + a.status)), h('td', {}, a.daily_send_limit))))
+      : h('p', { class: 'muted' }, 'Henüz uygulama yok.'),
+  )
+}
+
+// ---------------------------------------------------------------- MCP
+
+async function pageMcp() {
+  const url = location.origin + '/mcp'
+  const parts = [
+    h('h1', {}, 'MCP (yapay zekâ istemcileri)'),
+    h('p', { class: 'muted' }, 'Claude ve benzeri istemciler bu adrese bağlanır. Araçlar panelin yapabildiği işlerle sınırlıdır.'),
+    copyBox('MCP adresi', url),
+    h('h2', {}, 'claude.ai, Claude Desktop ve mobil'),
+    h('p', {}, 'Ayarlar > Bağlayıcılar > Özel bağlayıcı ekle: adı biramail, adresi yukarıdaki MCP adresi. Bağlan dediğinde bu panelin giriş ekranı açılır; giriş yapıp erişimi (her şey ya da tek uygulama) seçersin. Anahtar gerekmez.'),
+    h('h2', {}, 'Claude Code'),
+    h('p', { class: 'muted' }, 'Aynı OAuth girişiyle bağlanır (komuttan sonra /mcp içinde biramail için Authenticate). Anahtarla bağlanmak istersen aşağıdaki yolu kullan.'),
+    copyBox('Claude Code (OAuth)', 'claude mcp add --transport http biramail ' + url),
+  ]
+  if (isAdmin()) {
+    parts.push(
+      h('p', {}, 'Anahtarla: yönetici olarak ADMIN_TOKEN, bir uygulamanın koduna ait işler için o uygulamanın API anahtarı.'),
+      copyBox('Claude Code (anahtar)', 'claude mcp add --transport http biramail-admin ' + url + ' --header "Authorization: Bearer $BIRAMAIL_ADMIN_TOKEN"'),
+    )
+  } else {
+    const { tokens } = await api('GET', '/tokens')
+    const name = h('input', { placeholder: 'Örn. claude-code', required: true })
+    parts.push(
+      h('h2', {}, 'Anahtarlar'),
+      h('form', { class: 'filters', onsubmit: async (e) => {
+        e.preventDefault()
+        const r = await api('POST', '/tokens', { name: name.value.trim() })
+        await pageMcp()
+        document.getElementById('mcp-new').replaceChildren(
+          h('div', { class: 'secret' }, 'Anahtar yalnız şimdi gösterilir.'),
+          copyBox('Claude Code (anahtar)', 'claude mcp add --transport http biramail ' + url + ' --header "Authorization: Bearer ' + r.token.token + '"'))
+      } }, h('label', {}, 'Yeni anahtar', name), h('button', {}, 'Oluştur')),
+      h('div', { id: 'mcp-new' }),
+      tokens.length
+        ? table(['Ad', 'Önek', 'Son kullanım', 'Durum', ''], tokens.map((k) => h('tr', {},
+          h('td', {}, k.name), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
+          h('td', {}, k.revoked_at ? badge('iptal', 's-canceled') : badge('aktif', 's-active')),
+          h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + ' iptal edilsin mi?')) return; await api('DELETE', '/tokens/' + k.id); pageMcp() } }, 'İptal et')))))
+        : h('p', { class: 'muted' }, 'Henüz anahtar yok.'),
+    )
+  }
+  const { grants } = await api('GET', '/oauth/grants')
+  parts.push(
+    h('h2', {}, 'Bağlı istemciler (OAuth)'),
+    grants.length
+      ? table(['İstemci', 'Dönüş adresi', 'Erişim', 'Son kullanım', ''], grants.map((g) => h('tr', {},
+        h('td', {}, g.client_name || g.client_id), h('td', { class: 'mono' }, g.redirect_host || ''),
+        h('td', {}, g.app_id ? 'tek uygulama' : g.role === 'admin' ? 'yönetici' : 'tüm uygulamalar'),
+        h('td', {}, fmtTime(g.last_used_at)),
+        h('td', {}, h('button', { class: 'danger', onclick: async () => { if (!confirm('Bağlantı kesilsin mi?')) return; await api('DELETE', '/oauth/grants/' + g.id); pageMcp() } }, 'Bağlantıyı kes')))))
+      : h('p', { class: 'muted' }, 'Henüz bağlı istemci yok.'),
+  )
+  $main.replaceChildren(...parts)
+}
+
 // ---------------------------------------------------------------- router
 
 async function route() {
@@ -646,12 +1064,18 @@ async function route() {
     a.classList.toggle('active', target === (parts[0] || ''))
   }
   $main.replaceChildren(h('p', { class: 'muted' }, 'Yükleniyor…'))
+  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes']
+  if (!isAdmin() && adminOnly.includes(parts[0] || '') && !(parts[0] === 'apps')) { location.hash = '#/apps'; return }
   try {
-    if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[4] === 'messages' && parts[5]) await pageMessage(parts[1], parts[3], parts[5])
+    if (parts[0] === 'mcp') await pageMcp()
+    else if (parts[0] === 'passes' && parts[1]) await pagePass(parts[1])
+    else if (parts[0] === 'passes') await pagePasses()
+    else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[4] === 'messages' && parts[5]) await pageMessage(parts[1], parts[3], parts[5])
     else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[3]) await pageAccount(parts[1], parts[3], params)
     else if (parts[0] === 'apps' && parts[2] === 'domains' && parts[3]) await pageDomain(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[2] === 'webhooks' && parts[3]) await pageWebhook(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[1]) await pageApp(parts[1])
+    else if (parts[0] === 'setup') await pageSetup()
     else if (parts[0] === 'apps') await pageApps()
     else if (parts[0] === 'accounts') await pageAccounts(params)
     else if (parts[0] === 'outbound') await pageOutbound(params)
@@ -662,6 +1086,17 @@ async function route() {
     $main.replaceChildren(h('p', { class: 'error' }, 'Yüklenemedi: ' + err.message))
   }
 }
-window.addEventListener('hashchange', route)
-route()
+async function init() {
+  const res = await fetch('/console/whoami', { credentials: 'same-origin' })
+  if (!res.ok) { location.href = '/console/login'; return }
+  ROLE = (await res.json()).role
+  if (!isAdmin()) {
+    BASE = '/console/api'
+    ME = await api('GET', '/me')
+    for (const a of document.querySelectorAll('#nav a[data-admin]')) a.remove()
+  }
+  window.addEventListener('hashchange', route)
+  route()
+}
+init()
 `

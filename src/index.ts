@@ -26,6 +26,8 @@ import { DeliveryWorker } from './outbound/worker.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { MessageStore } from './services/messages.js'
+import { OAuthService } from './services/oauth.js'
+import { PassService } from './services/passes.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
 import { createSubmissionSmtp } from './smtp/submission.js'
@@ -244,8 +246,23 @@ blocklists?.start()
 const webhooks = new WebhookDispatcher({ db, logger })
 webhooks.start()
 
+// Expired developer passes suspend their apps (K3).
+const passes = new PassService(db)
+const oauthSweep = new OAuthService(db)
+const sweepPasses = () =>
+  passes
+    .sweepExpired()
+    .then((n) => n > 0 && logger.info('expired passes suspended their apps', { passes: n }))
+    .catch((err) => logger.error('pass expiry sweep failed', { error: String(err) }))
+    .then(() => oauthSweep.sweep())
+    .catch((err) => logger.error('oauth sweep failed', { error: String(err) }))
+void sweepPasses()
+const passTimer = setInterval(sweepPasses, 10 * 60_000)
+passTimer.unref()
+
 const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
+  clearInterval(passTimer)
   tlsFiles?.stop()
   smtp?.close(() => {})
   for (const s of submissionServers) s.close(() => {})

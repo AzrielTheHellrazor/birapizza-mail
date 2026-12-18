@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import type { Mailbox, Message } from '../../db/schema.js'
 import { ApiError } from '../../lib/errors.js'
+import { requireFeature } from '../../lib/features.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import type { AccountService } from '../../services/accounts.js'
 import { decodeCursor, encodeCursor, type MessageStore } from '../../services/messages.js'
@@ -78,6 +79,7 @@ export function v1MessageRoutes(
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
 
   return new Hono<AppEnv>()
+    .use(requireFeature('mailboxes'))
     .get('/:accountId/mailboxes', async (c) => {
       const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
       const list = await store.listMailboxes(account.id)

@@ -1,8 +1,10 @@
-import { and, asc, eq, gt } from 'drizzle-orm'
+import { and, asc, count, eq, gt } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
+import { type App, apps, baseAddresses, type MailAccount, mailAccounts } from '../db/schema.js'
+import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
+import { assertFeature } from '../lib/features.js'
 import { RESERVED_LOCAL_PARTS } from '../lib/local-part.js'
 import { hashPassword } from '../lib/password.js'
 import { appForDomain, assertOwnAddress, mayUseBaseDomain } from './domains.js'
@@ -39,12 +41,44 @@ export class AccountService {
     app: App,
     input: CreateAccountInput,
   ): Promise<{ account: MailAccount; generatedPassword?: string }> {
+    assertFeature(app, 'mailboxes')
     const domain = (input.domain ?? app.mailDomain).toLowerCase()
-    if (domain !== app.mailDomain) await assertOwnAddress(this.db, app, `x@${domain}`, 'domain')
+    if (domain !== app.mailDomain) {
+      await assertOwnAddress(this.db, app, `x@${domain}`, 'domain', { domainOnly: true })
+    }
+    if (domain === baseDomain()) {
+      // A base domain address another app holds for sending cannot become a mailbox here.
+      const [held] = await this.db
+        .select({ appId: baseAddresses.appId })
+        .from(baseAddresses)
+        .where(eq(baseAddresses.localPart, input.localPart.toLowerCase()))
+      if (held && held.appId !== app.id) throw conflict('This address already exists')
+    }
     const generatedPassword = input.password ? undefined : randomBase62(24)
     const passwordHash = await hashPassword(input.password ?? (generatedPassword as string))
     try {
       const account = await this.db.transaction(async (tx) => {
+        // Locks the app row so concurrent creates cannot pass the limit together.
+        const [current] = await tx
+          .select({ maxAccounts: apps.maxAccounts })
+          .from(apps)
+          .where(eq(apps.id, app.id))
+          .for('update')
+        const max = current?.maxAccounts
+        if (max !== null && max !== undefined) {
+          const [held] = await tx
+            .select({ n: count() })
+            .from(mailAccounts)
+            .where(eq(mailAccounts.appId, app.id))
+          if ((held?.n ?? 0) >= max) {
+            throw new ApiError(
+              403,
+              'account_limit_reached',
+              `This app may hold at most ${max} accounts`,
+              { max_accounts: max },
+            )
+          }
+        }
         const [row] = await tx
           .insert(mailAccounts)
           .values({

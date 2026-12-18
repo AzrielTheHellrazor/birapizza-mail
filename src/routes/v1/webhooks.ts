@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { requireFeature } from '../../lib/features.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import {
   serializeDelivery,
@@ -22,6 +23,7 @@ const IdParam = z.uuid()
 export function v1WebhookRoutes(service: WebhookService) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
   return new Hono<AppEnv>()
+    .use(requireFeature('webhooks'))
     .post('/', async (c) => {
       const body = await parseBody(c, CreateBody)
       const { webhook, secret } = await service.create(c.get('app'), body)

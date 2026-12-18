@@ -25,10 +25,14 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 |---|---|---|---|
 | GET | `/health` | yok | Canlılık |
 | GET | `/health/ready` | yok | Veritabanı erişilebilir mi |
-| POST | `/admin/apps` | admin | App oluştur `{ slug, name }` |
+| POST | `/admin/apps` | admin | App oluştur `{ slug, name, features?, max_accounts?, daily_send_limit? }` |
+| POST | `/admin/setup` | admin | Kurulum sihirbazı tek çağrıda: `{ slug, name, features?, max_accounts?, daily_send_limit?, base_addresses?, custom_domains?, webhook?, key_name? }`. App, API anahtarı (bir kez), alan adlarının DNS kayıtları, webhook gizli anahtarı ve `guide` (`.env`, kod örnekleri, MCP komutu) döner; bir adım hata verirse her şey geri alınır |
+| GET | `/admin/setup/options` | admin | Sihirbazın seçenekleri (ana alan adı, özellikler, webhook olayları, varsayılanlar) |
+| GET | `/admin/setup/slug?slug=` | admin | Slug geçerli ve boş mu |
+| GET | `/admin/setup/address?local_part=` | admin | `@<ana alan adı>` adresi boş mu |
 | GET | `/admin/apps` | admin | App'leri listele |
 | GET | `/admin/apps/:id` | admin | App detayı |
-| PATCH | `/admin/apps/:id` | admin | `{ name?, status?: "active" \| "suspended", daily_send_limit? }` |
+| PATCH | `/admin/apps/:id` | admin | `{ name?, status?: "active" \| "suspended", daily_send_limit?, base_domain_access?, features?, max_accounts? }` |
 | POST | `/admin/feedback` | admin | Şikâyet raporu (ARF, `message/rfc822`) işle |
 | GET | `/admin/apps/:id/dns` | admin | App domaininin MX, SPF, DKIM, DMARC kayıtları |
 | POST | `/admin/apps/:id/keys` | admin | API anahtarı oluştur `{ name }` (anahtar bir kez döner) |
@@ -96,6 +100,28 @@ Aynı yerel kısım app'in her alan adında ayrı hesap olabilir (`ali@ornek.com
 `ali@shop.bira.pizza`). Bir alan adını birden çok app ekleyebilir ama yalnızca biri doğrulayabilir;
 `bira.pizza` altındaki adlar eklenemez (servis dağıtır). App başına en fazla 20 alan adı.
 
+### Özellikler ve limitler (`features`, `max_accounts`)
+
+Her app'in açıp kapatılabilen özellikleri var. Gönderim (`/v1/emails`) her zaman açıktır.
+
+| Özellik | Kapsadığı yer |
+|---|---|
+| `mailboxes` | `/v1/accounts` (mesajlar dahil) ve hesaplara gelen posta (kapalıysa MX `550 Mailbox disabled`) |
+| `mail_access` | Hesapların JMAP, IMAP ve SMTP submission girişleri |
+| `forwarding` | Hesap yönlendirmesi (`PATCH /v1/accounts/:id { forwarding }`) ve gelen postanın yönlendirilmesi |
+| `invites` | `/v1/invites` ve `/v1/signup` |
+| `magic_links` | `/v1/magic-links` |
+| `templates` | `/v1/templates` ve `/v1/emails` içindeki `template` |
+| `webhooks` | `/v1/webhooks` |
+| `custom_domains` | `/v1/domains` |
+
+Kapalı bir özelliğe yapılan çağrı `403 { "error": { "code": "feature_disabled", "details": {
+"feature": "..." } } }` döner. `PATCH /admin/apps/:id { "features": { "webhooks": false } }` yalnız
+verilen anahtarları değiştirir; hiç ayarlanmamış özellik açık sayılır (eski app'ler hepsi açık
+başlar). `max_accounts` app'in en fazla kaç hesabı olabileceğidir (`null` = sınırsız); dolunca
+`POST /v1/accounts` `403 account_limit_reached` döner. Panelde app sayfasındaki "Özellikler ve
+limitler" kutusundan düzenlenir.
+
 ### Ana alan adı (`MAIL_BASE_DOMAIN`, `BASE_DOMAIN_APP`)
 
 Her app `<slug>.<MAIL_BASE_DOMAIN>` alır (`MAIL_BASE_DOMAIN=bira.pizza` ile `shop.bira.pizza`).
@@ -104,6 +130,13 @@ Yönetici başka bir app'e `PATCH /admin/apps/:id { "base_domain_access": true }
 "@bira.pizza adreslerine izin ver") ile izin verirse o app de `POST /v1/accounts { local_part,
 "domain": "bira.pizza" }` ile `@bira.pizza` hesabı açabilir ve bu adreslerden gönderebilir. Adresler
 tektir, aynı ad iki app'te açılamaz. İzin kaldırılırsa o hesaplara mail teslim edilmez.
+
+İzinli bir app `@bira.pizza`'dan yalnız **elindeki** adreslerle gönderebilir: o adreste bir hesabı
+olmalı ya da adresi `POST /v1/addresses { local_part }` ile gönderim adresi olarak ayırmış olmalı
+(`noreply@bira.pizza` gibi, posta kutusu açmadan). Bir adres tek app'e aittir: başka app onu ayıramaz,
+o adresle hesap açamaz ve ondan gönderemez. `GET /v1/addresses/availability?local_part=` adresin boş
+olup olmadığını söyler, `GET /v1/addresses` app'in adreslerini listeler, `DELETE /v1/addresses/:id`
+bırakır. `BASE_DOMAIN_APP` (ana alan adının sahibi) her adresten gönderebilir.
 
 Ana alan adı ve bütün `<slug>.<MAIL_BASE_DOMAIN>` alan adları ana alan adının DKIM anahtarıyla
 (`d=bira.pizza`) imzalanır; DMARC'ın gevşek hizalaması bunu kabul eder. Bu yüzden yeni bir app için
@@ -437,9 +470,72 @@ kaynak), UIDPLUS, MOVE, NAMESPACE, ID, UNSELECT, CHILDREN, SPECIAL-USE. Klasör 
 - EXPUNGE, mesajı yalnızca o klasörden çıkarır; hiçbir klasörde kalmayan mesaj silinir.
 - SEARCH: bayraklar, tarih, boyut, adres, konu, başlık, gövde/metin, UID, NOT/OR.
 
+## MCP sunucusu (`/mcp`)
+
+`https://api.mail.bira.pizza/mcp` yapay zekâ istemcileri için uzak bir MCP sunucusudur (Streamable
+HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları belirler:
+
+| Anahtar | Kapsam | Araçlar (örnek) |
+| --- | --- | --- |
+| `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
+| `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
+| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler |
+
+Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
+araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,
+`add_email_to_project` yönlendirmesi bir projeye mail eklemeyi adım adım anlatır.
+
+```bash
+claude mcp add --transport http biramail https://api.mail.bira.pizza/mcp --header "Authorization: Bearer <anahtar>"
+```
+
+### OAuth (claude.ai, Claude Desktop ve mobil)
+
+Anahtarsız bağlanmak için servis kendi OAuth 2.1 yetkilendirme sunucusudur. claude.ai'de Ayarlar >
+Bağlayıcılar > Özel bağlayıcı ekle, adres `https://api.mail.bira.pizza/mcp`. Claude Code'da
+`claude mcp add --transport http biramail https://api.mail.bira.pizza/mcp` ve `/mcp` içinden
+Authenticate.
+
+- Keşif: `/mcp` anahtarsız istekte `401` + `WWW-Authenticate: Bearer resource_metadata=...`;
+  `/.well-known/oauth-protected-resource[/mcp]` (RFC 9728) ve
+  `/.well-known/oauth-authorization-server` (RFC 8414).
+- İstemci kaydı: DCR (`POST /oauth/register`, yalnız public client, saatte IP başına 30) ya da
+  Client ID Metadata Document (https `client_id`, belge çekilir ve 24 saat önbelleğe alınır).
+  Loopback dönüş adresleri (`localhost`, `127.0.0.1`) port fark etmeksizin eşleşir.
+- `GET /oauth/authorize` aynı siteden bir yönlendirmeyle `/console/oauth` izin sayfasına geçer
+  (konsol çerezleri `SameSite=Strict`). Giriş yoksa konsol girişi açılır ve geri döner. Kullanıcı
+  erişimi seçer: her şey (yönetici ya da misafirin kendi uygulamaları) veya tek uygulama.
+- `POST /oauth/token`: `authorization_code` (S256 PKCE zorunlu, kod 5 dk ve tek kullanımlık; ikinci
+  kullanım bağlantıyı iptal eder) ve `refresh_token` (her yenilemede ikisi de döner, eskisi
+  geçersizleşir). Erişim anahtarı `bmo_...` 1 saat, yenileme 30 gün. `POST /oauth/revoke` (RFC 7009).
+- Bağlantılar konsolun MCP sayfasında listelenir ve kesilebilir (`/admin/oauth/grants`,
+  `/console/api/oauth/grants`). Misafirin daveti askıya alınınca anahtarları da çalışmaz.
+
+## Geliştirici davetleri (pass) ve misafirler
+
+Admin, panelin "Geliştirici davetleri" ekranından (`/admin/passes`) davet üretir: en fazla uygulama
+sayısı, izin verilen özellikler, uygulama başına günlük limit ve hesap tavanı, `@<ana alan adı>`
+adres izni, son geçerlilik tarihi ve not. Kod (`BIRA-XXXX-XXXX-XXXX-XXXX`) yalnız oluştururken bir
+kez gösterilir, veritabanında özeti tutulur.
+
+Misafir `/console/login`'de kodu ve e-postasını girer; kod o e-postaya bağlanır ve bir daha kodla
+girilemez. Sonraki girişlerde e-postasına giriş bağlantısı gider (`BASE_DOMAIN_APP` uygulamasının magic
+link'i, 15 dakika geçerli, tek kullanımlık). Bu bağlantılar için giden posta açık olmalı.
+
+Misafir panelde yalnız kendi uygulamalarını görür (`/console/api/*`): kurulum sihirbazı, API
+anahtarları, hesaplar, alan adları, webhook'lar, adresler ve kendi uygulamalarının logları. Her değer
+davetin tavanı içinde seçilir, aşan istek `422 over_limit` döner; uygulama sayısı dolunca
+`403 app_limit_reached`.
+
+Davet düzenlenince tavanın üstündeki uygulama değerleri tavana çekilir. Davet askıya alınır, iptal
+edilir ya da süresi dolarsa (10 dakikada bir kontrol) uygulamaları askıya alınır (anahtarlar 403,
+gönderim durur, veri kalır) ve misafir oturumu biter. Davet yeniden açılınca yalnız davet yüzünden
+askıya alınan uygulamalar açılır.
+
 ## Admin paneli ve loglar
 
-Panel: `https://api.mail.bira.pizza/admin/ui`. Giriş `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
+Panel: `https://api.mail.bira.pizza/console` (eski `/admin/ui` buraya yönlenir). Admin ve misafirler
+aynı paneli kullanır, ekranlar role göre değişir. Admin girişi `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
 HttpOnly ve SameSite=Strict bir oturum çerezi verilir; token'ın kendisi çerezde tutulmaz. Token
 değişince tüm oturumlar düşer. Aynı IP'den 15 dakikada 10 hatalı denemeden sonra giriş kilitlenir.
 

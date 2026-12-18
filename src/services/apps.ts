@@ -4,6 +4,7 @@ import { type ApiKey, type App, apiKeys, apps, mailAccounts } from '../db/schema
 import { generateApiKey } from '../lib/api-key.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { conflict, notFound } from '../lib/errors.js'
+import { type AppFeatures, appFeatures } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
 
 const PG_UNIQUE_VIOLATION = '23505'
@@ -73,11 +74,28 @@ export class AppService {
     }
   }
 
-  async create(input: { slug: string; name: string }): Promise<App> {
+  async create(input: {
+    slug: string
+    name: string
+    features?: Partial<AppFeatures>
+    maxAccounts?: number | null
+    dailySendLimit?: number
+    baseDomainAccess?: boolean
+    ownerPassId?: string | null
+  }): Promise<App> {
     try {
       const [app] = await this.db
         .insert(apps)
-        .values({ ...input, mailDomain: this.primaryDomainFor(input.slug) })
+        .values({
+          slug: input.slug,
+          name: input.name,
+          mailDomain: this.primaryDomainFor(input.slug),
+          features: input.features ? stripUndefined(input.features) : {},
+          maxAccounts: input.maxAccounts ?? null,
+          baseDomainAccess: input.baseDomainAccess ?? false,
+          ownerPassId: input.ownerPassId ?? null,
+          ...(input.dailySendLimit !== undefined ? { dailySendLimit: input.dailySendLimit } : {}),
+        })
         .returning()
       if (!app) throw new Error('insert returned no row')
       return app
@@ -104,11 +122,32 @@ export class AppService {
       status?: App['status']
       dailySendLimit?: number
       baseDomainAccess?: boolean
+      /** Merged into the stored switches; missing keys keep their value. */
+      features?: Partial<AppFeatures>
+      /** null removes the limit. */
+      maxAccounts?: number | null
     },
   ): Promise<App> {
-    const [app] = await this.db.update(apps).set(patch).where(eq(apps.id, id)).returning()
+    const { features, ...rest } = patch
+    const set: Partial<typeof apps.$inferInsert> = rest
+    if (features) {
+      const current = await this.get(id)
+      set.features = { ...appFeatures(current), ...stripUndefined(features) }
+    }
+    const [app] = await this.db.update(apps).set(set).where(eq(apps.id, id)).returning()
     if (!app) throw notFound('App')
     return app
+  }
+
+  /** Whether a new app could take this slug (format is checked by the caller). */
+  async slugAvailable(slug: string): Promise<boolean> {
+    const [row] = await this.db.select({ id: apps.id }).from(apps).where(eq(apps.slug, slug))
+    return !row
+  }
+
+  /** Deletes an app that has no accounts (used to undo a failed setup). */
+  async deleteEmpty(id: string): Promise<void> {
+    await this.db.delete(apps).where(eq(apps.id, id))
   }
 
   /** Stops outbound sending: queued mail waits, new mail is refused with 403. */
@@ -184,6 +223,10 @@ export class AppService {
   }
 }
 
+function stripUndefined<T extends object>(o: T): Record<string, boolean> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
+}
+
 export function serializeApp(app: App) {
   return {
     id: app.id,
@@ -192,6 +235,10 @@ export function serializeApp(app: App) {
     mail_domain: app.mailDomain,
     status: app.status,
     daily_send_limit: app.dailySendLimit,
+    max_accounts: app.maxAccounts,
+    owner_pass_id: app.ownerPassId,
+    suspended_by_pass: app.suspendedByPass,
+    features: appFeatures(app),
     base_domain_access: app.baseDomainAccess,
     base_domain: baseDomain() ?? null,
     sending_paused: app.sendingPausedAt !== null,

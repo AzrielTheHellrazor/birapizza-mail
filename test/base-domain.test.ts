@@ -98,4 +98,75 @@ describe('base domain', () => {
     await t.admin('PATCH', `/admin/apps/${shop.app.id}`, { base_domain_access: false })
     expect(await findForDelivery(t.db, `kasa@${BASE}`)).toBeNull()
   })
+
+  it('reserves base domain send addresses for one app', async () => {
+    await new AppService(t.db, BASE, 'root').create({ slug: 'root', name: 'Root' })
+    const shop = await t.appWithKey('shop')
+    const blog = await t.appWithKey('blog')
+    const send = (key: string, from: string) =>
+      t.request('POST', '/v1/emails', {
+        token: key,
+        body: { from, to: 'someone@example.org', subject: 's', text: 't' },
+      })
+
+    // Without access the app cannot claim.
+    const denied = await t.request('POST', '/v1/addresses', {
+      token: shop.key,
+      body: { local_part: 'noreply' },
+    })
+    expect(denied.status).toBe(403)
+
+    for (const a of [shop, blog]) {
+      await t.admin('PATCH', `/admin/apps/${a.app.id}`, { base_domain_access: true })
+    }
+    // Access alone does not allow sending from an address nobody holds.
+    expect((await send(shop.key, `noreply@${BASE}`)).status).toBe(422)
+
+    const avail = await (
+      await t.request('GET', '/v1/addresses/availability?local_part=noreply', { token: shop.key })
+    ).json()
+    expect(avail).toEqual({ address: `noreply@${BASE}`, available: true, held_by_you: false })
+
+    const claimed = await t.request('POST', '/v1/addresses', {
+      token: shop.key,
+      body: { local_part: 'noreply' },
+    })
+    expect(claimed.status).toBe(201)
+    const { address } = await claimed.json()
+    expect(address.address).toBe(`noreply@${BASE}`)
+    expect((await send(shop.key, `noreply@${BASE}`)).status).toBe(200)
+
+    // The other app sees it taken, cannot claim it, send from it or open it as a mailbox.
+    const taken = await (
+      await t.request('GET', '/v1/addresses/availability?local_part=noreply', { token: blog.key })
+    ).json()
+    expect(taken.available).toBe(false)
+    const again = await t.request('POST', '/v1/addresses', {
+      token: blog.key,
+      body: { local_part: 'noreply' },
+    })
+    expect(again.status).toBe(409)
+    expect((await send(blog.key, `noreply@${BASE}`)).status).toBe(422)
+    expect((await createAccount(blog.key, { local_part: 'noreply', domain: BASE })).status).toBe(
+      409,
+    )
+
+    // An account on the base domain is also held: its app may send from it, others may not claim it.
+    await createAccount(blog.key, { local_part: 'destek', domain: BASE })
+    expect((await send(blog.key, `destek@${BASE}`)).status).toBe(200)
+    const claimAccount = await t.request('POST', '/v1/addresses', {
+      token: shop.key,
+      body: { local_part: 'destek' },
+    })
+    expect(claimAccount.status).toBe(409)
+
+    // Releasing frees it.
+    const del = await t.request('DELETE', `/v1/addresses/${address.id}`, { token: shop.key })
+    expect(del.status).toBe(204)
+    const reclaimed = await t.request('POST', '/v1/addresses', {
+      token: blog.key,
+      body: { local_part: 'noreply' },
+    })
+    expect(reclaimed.status).toBe(201)
+  })
 })

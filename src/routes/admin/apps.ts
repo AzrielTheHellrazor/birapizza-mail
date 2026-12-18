@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Db } from '../../db/client.js'
+import type { App } from '../../db/schema.js'
 import { baseDomain } from '../../lib/base-domain.js'
+import { featurePatchSchema } from '../../lib/features.js'
 import { appSlugSchema } from '../../lib/slug.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import { dkimTxt, signingKey } from '../../outbound/dkim.js'
@@ -9,18 +11,61 @@ import { type AppService, serializeApp, serializeKey } from '../../services/apps
 import type { AppEnv } from '../../types.js'
 
 const nameSchema = z.string().trim().min(1).max(100)
-const CreateAppBody = z.object({ slug: appSlugSchema, name: nameSchema })
+const maxAccountsSchema = z.number().int().min(0).max(1_000_000).nullable()
+const dailyLimitSchema = z.number().int().min(0).max(1_000_000)
+const CreateAppBody = z.object({
+  slug: appSlugSchema,
+  name: nameSchema,
+  features: featurePatchSchema.optional(),
+  max_accounts: maxAccountsSchema.optional(),
+  daily_send_limit: dailyLimitSchema.optional(),
+})
 const UpdateAppBody = z
   .object({
     name: nameSchema.optional(),
     status: z.enum(['active', 'suspended']).optional(),
-    daily_send_limit: z.number().int().min(0).max(1_000_000).optional(),
+    daily_send_limit: dailyLimitSchema.optional(),
     base_domain_access: z.boolean().optional(),
+    features: featurePatchSchema.optional(),
+    max_accounts: maxAccountsSchema.optional(),
   })
   .refine((b) => Object.values(b).some((v) => v !== undefined), 'nothing to update')
 const CreateKeyBody = z.object({ name: nameSchema })
 const PauseBody = z.object({ reason: z.string().trim().min(1).max(500).optional() })
 const IdParam = z.uuid()
+
+/**
+ * DNS records the app's mail domain needs; creates its DKIM key on first use.
+ * `<slug>.<base>` apps are signed with the base key (d=<base>) and inherit the base domain's
+ * DMARC; a wildcard MX + SPF on `*.<base>` covers every such app at once.
+ */
+export async function appDnsRecords(db: Db, app: App, mxHost: string) {
+  const d = app.mailDomain
+  const key = await signingKey(db, app, d)
+  const base = baseDomain()
+  const records = [
+    { type: 'MX', name: d, value: mxHost, priority: 10 },
+    { type: 'TXT', name: d, value: 'v=spf1 mx ~all' },
+    { type: 'TXT', name: `${key.selector}._domainkey.${key.domain}`, value: dkimTxt(key) },
+  ]
+  if (key.domain === d) {
+    records.push({
+      type: 'TXT',
+      name: `_dmarc.${d}`,
+      value: 'v=DMARC1; p=none; adkim=s; aspf=r',
+    })
+  }
+  return {
+    records,
+    wildcard:
+      base && d !== base && d.endsWith(`.${base}`)
+        ? [
+            { type: 'MX', name: `*.${base}`, value: mxHost, priority: 10 },
+            { type: 'TXT', name: `*.${base}`, value: 'v=spf1 mx ~all' },
+          ]
+        : [],
+  }
+}
 
 export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
@@ -28,7 +73,14 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
   return new Hono<AppEnv>()
     .post('/', async (c) => {
       const body = await parseBody(c, CreateAppBody)
-      return c.json({ app: serializeApp(await apps.create(body)) }, 201)
+      const app = await apps.create({
+        slug: body.slug,
+        name: body.name,
+        features: body.features,
+        maxAccounts: body.max_accounts,
+        dailySendLimit: body.daily_send_limit,
+      })
+      return c.json({ app: serializeApp(app) }, 201)
     })
     .get('/', async (c) => c.json({ apps: (await apps.list()).map(serializeApp) }))
     .get('/:id', async (c) => c.json({ app: serializeApp(await apps.get(id(c.req.param('id')))) }))
@@ -39,6 +91,8 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
         status: body.status,
         dailySendLimit: body.daily_send_limit,
         baseDomainAccess: body.base_domain_access,
+        features: body.features,
+        maxAccounts: body.max_accounts,
       })
       return c.json({ app: serializeApp(app) })
     })
@@ -54,37 +108,9 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
       const app = await apps.resumeSending(id(c.req.param('id')))
       return c.json({ app: serializeApp(app) })
     })
-    .get('/:id/dns', async (c) => {
-      // DNS records the app's mail domain needs; creates its DKIM key on first use.
-      // `<slug>.<base>` apps are signed with the base key (d=<base>) and inherit the base
-      // domain's DMARC; a wildcard MX + SPF on `*.<base>` covers every such app at once.
-      const app = await apps.get(id(c.req.param('id')))
-      const d = app.mailDomain
-      const key = await signingKey(db, app, d)
-      const base = baseDomain()
-      const records = [
-        { type: 'MX', name: d, value: mxHost, priority: 10 },
-        { type: 'TXT', name: d, value: 'v=spf1 mx ~all' },
-        { type: 'TXT', name: `${key.selector}._domainkey.${key.domain}`, value: dkimTxt(key) },
-      ]
-      if (key.domain === d) {
-        records.push({
-          type: 'TXT',
-          name: `_dmarc.${d}`,
-          value: 'v=DMARC1; p=none; adkim=s; aspf=r',
-        })
-      }
-      return c.json({
-        records,
-        wildcard:
-          base && d !== base && d.endsWith(`.${base}`)
-            ? [
-                { type: 'MX', name: `*.${base}`, value: mxHost, priority: 10 },
-                { type: 'TXT', name: `*.${base}`, value: 'v=spf1 mx ~all' },
-              ]
-            : [],
-      })
-    })
+    .get('/:id/dns', async (c) =>
+      c.json(await appDnsRecords(db, await apps.get(id(c.req.param('id'))), mxHost)),
+    )
     .post('/:id/keys', async (c) => {
       const body = await parseBody(c, CreateKeyBody)
       const { key, record } = await apps.createKey(id(c.req.param('id')), body.name)
