@@ -1,0 +1,60 @@
+# Built-in HTTPS (proxy=caddy): Caddy gets Let's Encrypt certificates for the API host, the mail
+# host and the discovery hosts, and the certs service hands the mail host's certificate to the
+# mail listeners (SMTP, IMAP, POP3). Ports 80 and 443 must be free on this server.
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MAIL_DOMAIN: ${MAIL_DOMAIN:?MAIL_DOMAIN is not set}
+      MAIL_HOST: ${MAIL_HOST:?MAIL_HOST is not set}
+      API_HOST: ${API_HOST:?API_HOST is not set}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [app]
+    mem_limit: 128m
+
+  # Copies the mail host's certificate out of Caddy's storage, readable by the app (uid 1000),
+  # and again after each renewal. The app re-reads changed files hourly.
+  certs:
+    image: alpine:3.22
+    restart: unless-stopped
+    environment:
+      CERT_HOST: ${MAIL_HOST:?MAIL_HOST is not set}
+    command:
+      - sh
+      - -c
+      - |
+        while :; do
+          src=$$(find /caddy/caddy/certificates -type d -name "$$CERT_HOST" 2>/dev/null | head -n 1)
+          if [ -n "$$src" ] && [ -f "$$src/$$CERT_HOST.crt" ]; then
+            dst=/certs/$$CERT_HOST
+            mkdir -p "$$dst"
+            if ! cmp -s "$$src/$$CERT_HOST.crt" "$$dst/cert.pem"; then
+              cp "$$src/$$CERT_HOST.key" "$$dst/key.pem.new"
+              cp "$$src/$$CERT_HOST.crt" "$$dst/cert.pem.new"
+              chown 1000:1000 "$$dst/key.pem.new" "$$dst/cert.pem.new"
+              chmod 600 "$$dst/key.pem.new"
+              mv "$$dst/key.pem.new" "$$dst/key.pem"
+              mv "$$dst/cert.pem.new" "$$dst/cert.pem"
+              echo "published certificate of $$CERT_HOST"
+            fi
+          fi
+          sleep 60
+        done
+    volumes:
+      - caddy-data:/caddy:ro
+      - certs:/certs
+    network_mode: none
+    mem_limit: 32m
+
+volumes:
+  caddy-data:
+  caddy-config:

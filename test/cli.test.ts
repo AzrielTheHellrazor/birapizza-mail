@@ -7,6 +7,7 @@ import { type DoctorNet, runDoctor } from '../src/cli/doctor.js'
 import { parseEnv, readEnvFile } from '../src/cli/env-file.js'
 import { main } from '../src/cli/index.js'
 import { buildInstallFiles, resolveAnswers, SetupError } from '../src/cli/plan.js'
+import { copyTemplates } from '../src/cli/setup.js'
 import { loadConfig } from '../src/config.js'
 
 const empty = () => ({ compose: new Map(), app: new Map(), db: new Map() })
@@ -234,5 +235,25 @@ describe('cli', () => {
     } finally {
       write.mockRestore()
     }
+  })
+
+  it('refreshes compose files and keeps the old one as .bak', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'biramail-install-'))
+    const templates = mkdtempSync(join(tmpdir(), 'biramail-templates-'))
+    writeFileSync(join(templates, 'docker-compose.yml'), 'v2\n')
+    writeFileSync(join(templates, 'Caddyfile'), 'same\n')
+    writeFileSync(join(dir, 'docker-compose.yml'), 'v1\n')
+    writeFileSync(join(dir, 'Caddyfile'), 'same\n')
+    const status = Object.fromEntries(copyTemplates(dir, templates).map((f) => [f.path, f.status]))
+    expect(status).toMatchObject({ 'docker-compose.yml': 'updated', Caddyfile: 'unchanged' })
+    expect(readFileSync(join(dir, 'docker-compose.yml.bak'), 'utf8')).toBe('v1\n')
+    expect(readFileSync(join(dir, 'docker-compose.yml'), 'utf8')).toBe('v2\n')
+    const files = buildInstallFiles(resolveAnswers({ domain: 'example.com' }), {
+      ...empty(),
+      hasOverride: true,
+    })
+    expect(parseEnv(files.compose).get('COMPOSE_FILE')).toBe(
+      'docker-compose.yml:compose.caddy.yml:compose.override.yml',
+    )
   })
 })

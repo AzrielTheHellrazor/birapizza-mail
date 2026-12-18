@@ -107,7 +107,7 @@ export interface InstallFiles {
 
 export function buildInstallFiles(
   r: ResolvedAnswers,
-  existing: { compose: EnvMap; app: EnvMap; db: EnvMap },
+  existing: { compose: EnvMap; app: EnvMap; db: EnvMap; hasOverride?: boolean },
   today = new Date(),
 ): InstallFiles {
   const dbPassword = existing.db.get('POSTGRES_PASSWORD') || secret(24)
@@ -118,6 +118,8 @@ export function buildInstallFiles(
   const composeFiles = ['docker-compose.yml']
   if (r.proxy === 'caddy') composeFiles.push('compose.caddy.yml')
   if (r.proxy === 'traefik') composeFiles.push('compose.traefik.yml')
+  if (r.proxy === 'none') composeFiles.push('compose.none.yml')
+  if (existing.hasOverride) composeFiles.push('compose.override.yml')
 
   const compose: EnvSection[] = [
     {
@@ -155,6 +157,11 @@ export function buildInstallFiles(
               ['TRAEFIK_ACME_DIR', r.traefikAcmeDir ?? '/path/to/traefik'],
             ]
           : [],
+    },
+    {
+      comment:
+        'IPv6 network for the mail ports (real client IPv6 addresses); off without public IPv6.',
+      keys: [['ENABLE_IPV6', r.publicIps.some((ip) => ip.includes(':')) ? 'true' : 'false']],
     },
     {
       comment:

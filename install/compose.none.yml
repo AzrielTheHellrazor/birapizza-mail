@@ -1,0 +1,9 @@
+# Your own reverse proxy (proxy=none): the HTTP API listens on PUBLISH_HTTP (default
+# 127.0.0.1:3000). Route the API host, the mail host and autoconfig/autodiscover/mta-sts.<domain>
+# to it, and copy the mail host's certificate into the `certs` volume as
+# <mail host>/cert.pem and <mail host>/key.pem (owned by uid 1000) for the mail ports.
+
+services:
+  app:
+    ports:
+      - "${PUBLISH_HTTP:-127.0.0.1:3000}:3000"
