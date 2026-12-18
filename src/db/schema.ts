@@ -690,3 +690,55 @@ export const passTokens = pgTable(
 )
 
 export type PassToken = typeof passTokens.$inferSelect
+
+/**
+ * OAuth clients of the MCP server (claude.ai, Claude Desktop, ...): registered with Dynamic
+ * Client Registration (`id` = `bmc_...`) or known by their Client ID Metadata Document
+ * (`id` = the document's https URL, metadata cached).
+ */
+export const oauthClients = pgTable('oauth_clients', {
+  id: text('id').primaryKey(),
+  /** `dcr` or `cimd`. */
+  kind: text('kind').notNull(),
+  name: text('name'),
+  redirectUris: jsonb('redirect_uris').$type<string[]>().notNull(),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type OAuthClient = typeof oauthClients.$inferSelect
+
+/**
+ * One OAuth authorization of an MCP client: who allowed it (admin or a guest's pass), which scope
+ * (everything they manage, or one app), and its current code / access / refresh token hashes.
+ * Refresh rotates both tokens; revoking the row ends the connection.
+ */
+export const oauthGrants = pgTable(
+  'oauth_grants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => oauthClients.id, { onDelete: 'cascade' }),
+    clientName: text('client_name'),
+    redirectUri: text('redirect_uri').notNull(),
+    /** `admin` or `guest`: whose rights the token carries. */
+    role: text('role').notNull(),
+    passId: uuid('pass_id').references(() => passes.id, { onDelete: 'cascade' }),
+    /** Set = the token acts as this one app only. */
+    appId: uuid('app_id').references(() => apps.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').unique(),
+    codeChallenge: text('code_challenge'),
+    codeExpiresAt: timestamp('code_expires_at', { withTimezone: true }),
+    accessHash: text('access_hash').unique(),
+    accessExpiresAt: timestamp('access_expires_at', { withTimezone: true }),
+    refreshHash: text('refresh_hash').unique(),
+    refreshExpiresAt: timestamp('refresh_expires_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('oauth_grants_pass_id_idx').on(t.passId)],
+)
+
+export type OAuthGrant = typeof oauthGrants.$inferSelect

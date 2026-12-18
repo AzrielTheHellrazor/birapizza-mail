@@ -138,17 +138,13 @@ Release 3 ile canlıda.
 
 Sıra kabaca yukarıdan aşağıya. Açık kararlar her zaman Batu'ya sorulur.
 
-**Planlanıyor (mail aboneliğinden önce):**
+**Dev'de, sürüm bekliyor (kurulum akışı ve MCP):**
 
-- **MCP bağlantısı:** admin kapsamı (tüm servis) ve kiracı kapsamı (tek app); kurulum uçlarının
-  tamamı MCP'de olacak.
-- **Uygulama kurulum akışı (Batu için):** panelden uygulama oluştur, hazır alan adlarından
-  (şimdilik `bira.pizza`) birini/birkaçını seç ya da yeni alan adı ekle, günlük limit ve açık
-  özellikler gibi ayarları gir, API anahtarını teslim al; MCP veya geliştirici rehberiyle
-  yönlendirmeli kurulum.
-- **Misafir paneli (başkaları için):** admin panelden davet kodu üretir (iptal edilebilir; yetki,
-  özellik, alan adı ve tek/çok uygulama hakkı değiştirilebilir); davetli kişi bu kodla misafir
-  paneline girip aynı adımlarla kendi API anahtarını alır.
+- Uygulama özellik bayrakları ve limitler, `@bira.pizza` adres sahipliği, panelde kurulum
+  sihirbazı (`#/setup`, `POST /admin/setup`).
+- Geliştirici davetleri (pass) ve tek panel `/console` (yönetici ve misafir, ekranlar role göre).
+- MCP sunucusu `/mcp`: yönetici, misafir ve uygulama kapsamı; bearer anahtar ya da OAuth
+  (claude.ai özel bağlayıcısı, Claude Desktop/mobil, Claude Code). Ayrıntı README'de.
 
 **Sıradaki işler:**
 

@@ -2,9 +2,10 @@
 // The script builds all DOM with textContent (never innerHTML with data), and the page is
 // served with a CSP that allows only these same-origin files.
 
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 
-export function loginHtml(opts: { error?: string; info?: string } = {}): string {
+export function loginHtml(opts: { error?: string; info?: string; next?: string } = {}): string {
+  const next = opts.next ? `<input type="hidden" name="next" value="${escapeHtml(opts.next)}">` : ''
   const msg = opts.error
     ? `<p class="error">${escapeHtml(opts.error)}</p>`
     : opts.info
@@ -17,20 +18,20 @@ export function loginHtml(opts: { error?: string; info?: string } = {}): string 
 <h1>biramail</h1>
 ${msg}
 <form method="post" action="/console/login/email" class="card login-card">
-<h2>E-posta ile giriş</h2>
+<h2>E-posta ile giriş</h2>${next}
 <p class="muted">Davetini daha önce kullandıysan e-postana giriş bağlantısı gönderilir.</p>
 <label>E-posta<input type="email" name="email" autocomplete="email" required></label>
 <button type="submit">Bağlantı gönder</button>
 </form>
 <form method="post" action="/console/login/pass" class="card login-card">
-<h2>Davet kodu ile ilk giriş</h2>
+<h2>Davet kodu ile ilk giriş</h2>${next}
 <p class="muted">Kod bu e-postaya bağlanır; sonraki girişler e-posta bağlantısıyla olur.</p>
 <label>Davet kodu<input name="code" autocomplete="off" required placeholder="BIRA-XXXX-XXXX-XXXX-XXXX"></label>
 <label>E-posta<input type="email" name="email" autocomplete="email" required></label>
 <button type="submit">Giriş</button>
 </form>
 <details class="card login-card"><summary>Yönetici girişi</summary>
-<form method="post" action="/console/login/admin" class="login-card">
+<form method="post" action="/console/login/admin" class="login-card">${next}
 <label>Admin token<input type="password" name="token" autocomplete="current-password" required></label>
 <button type="submit">Giriş</button>
 </form></details>
@@ -1002,37 +1003,51 @@ async function pageMcp() {
   const url = location.origin + '/mcp'
   const parts = [
     h('h1', {}, 'MCP (yapay zekâ istemcileri)'),
-    h('p', { class: 'muted' }, 'Claude Code, Cursor gibi istemciler bu adrese Bearer anahtarla bağlanır. Araçlar panelin yapabildiği işlerle sınırlıdır.'),
+    h('p', { class: 'muted' }, 'Claude ve benzeri istemciler bu adrese bağlanır. Araçlar panelin yapabildiği işlerle sınırlıdır.'),
     copyBox('MCP adresi', url),
+    h('h2', {}, 'claude.ai, Claude Desktop ve mobil'),
+    h('p', {}, 'Ayarlar > Bağlayıcılar > Özel bağlayıcı ekle: adı biramail, adresi yukarıdaki MCP adresi. Bağlan dediğinde bu panelin giriş ekranı açılır; giriş yapıp erişimi (her şey ya da tek uygulama) seçersin. Anahtar gerekmez.'),
+    h('h2', {}, 'Claude Code'),
+    h('p', { class: 'muted' }, 'Aynı OAuth girişiyle bağlanır (komuttan sonra /mcp içinde biramail için Authenticate). Anahtarla bağlanmak istersen aşağıdaki yolu kullan.'),
+    copyBox('Claude Code (OAuth)', 'claude mcp add --transport http biramail ' + url),
   ]
   if (isAdmin()) {
     parts.push(
-      h('p', {}, 'Yönetici olarak ADMIN_TOKEN ile bağlan. Bir uygulamanın koduna ait işler için o uygulamanın API anahtarını kullan.'),
-      copyBox('Claude Code', 'claude mcp add --transport http biramail-admin ' + url + ' --header "Authorization: Bearer $BIRAMAIL_ADMIN_TOKEN"'),
+      h('p', {}, 'Anahtarla: yönetici olarak ADMIN_TOKEN, bir uygulamanın koduna ait işler için o uygulamanın API anahtarı.'),
+      copyBox('Claude Code (anahtar)', 'claude mcp add --transport http biramail-admin ' + url + ' --header "Authorization: Bearer $BIRAMAIL_ADMIN_TOKEN"'),
     )
-    $main.replaceChildren(...parts)
-    return
+  } else {
+    const { tokens } = await api('GET', '/tokens')
+    const name = h('input', { placeholder: 'Örn. claude-code', required: true })
+    parts.push(
+      h('h2', {}, 'Anahtarlar'),
+      h('form', { class: 'filters', onsubmit: async (e) => {
+        e.preventDefault()
+        const r = await api('POST', '/tokens', { name: name.value.trim() })
+        await pageMcp()
+        document.getElementById('mcp-new').replaceChildren(
+          h('div', { class: 'secret' }, 'Anahtar yalnız şimdi gösterilir.'),
+          copyBox('Claude Code (anahtar)', 'claude mcp add --transport http biramail ' + url + ' --header "Authorization: Bearer ' + r.token.token + '"'))
+      } }, h('label', {}, 'Yeni anahtar', name), h('button', {}, 'Oluştur')),
+      h('div', { id: 'mcp-new' }),
+      tokens.length
+        ? table(['Ad', 'Önek', 'Son kullanım', 'Durum', ''], tokens.map((k) => h('tr', {},
+          h('td', {}, k.name), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
+          h('td', {}, k.revoked_at ? badge('iptal', 's-canceled') : badge('aktif', 's-active')),
+          h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + ' iptal edilsin mi?')) return; await api('DELETE', '/tokens/' + k.id); pageMcp() } }, 'İptal et')))))
+        : h('p', { class: 'muted' }, 'Henüz anahtar yok.'),
+    )
   }
-  const { tokens } = await api('GET', '/tokens')
-  const name = h('input', { placeholder: 'Örn. claude-code', required: true })
-  const out = h('div')
+  const { grants } = await api('GET', '/oauth/grants')
   parts.push(
-    h('h2', {}, 'Anahtarlar'),
-    h('form', { class: 'filters', onsubmit: async (e) => {
-      e.preventDefault()
-      const r = await api('POST', '/tokens', { name: name.value.trim() })
-      await pageMcp()
-      document.getElementById('mcp-new').replaceChildren(
-        h('div', { class: 'secret' }, 'Anahtar yalnız şimdi gösterilir.'),
-        copyBox('Claude Code', 'claude mcp add --transport http biramail ' + url + ' --header "Authorization: Bearer ' + r.token.token + '"'))
-    } }, h('label', {}, 'Yeni anahtar', name), h('button', {}, 'Oluştur')),
-    h('div', { id: 'mcp-new' }, out),
-    tokens.length
-      ? table(['Ad', 'Önek', 'Son kullanım', 'Durum', ''], tokens.map((k) => h('tr', {},
-        h('td', {}, k.name), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
-        h('td', {}, k.revoked_at ? badge('iptal', 's-canceled') : badge('aktif', 's-active')),
-        h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + ' iptal edilsin mi?')) return; await api('DELETE', '/tokens/' + k.id); pageMcp() } }, 'İptal et')))))
-      : h('p', { class: 'muted' }, 'Henüz anahtar yok.'),
+    h('h2', {}, 'Bağlı istemciler (OAuth)'),
+    grants.length
+      ? table(['İstemci', 'Dönüş adresi', 'Erişim', 'Son kullanım', ''], grants.map((g) => h('tr', {},
+        h('td', {}, g.client_name || g.client_id), h('td', { class: 'mono' }, g.redirect_host || ''),
+        h('td', {}, g.app_id ? 'tek uygulama' : g.role === 'admin' ? 'yönetici' : 'tüm uygulamalar'),
+        h('td', {}, fmtTime(g.last_used_at)),
+        h('td', {}, h('button', { class: 'danger', onclick: async () => { if (!confirm('Bağlantı kesilsin mi?')) return; await api('DELETE', '/oauth/grants/' + g.id); pageMcp() } }, 'Bağlantıyı kes')))))
+      : h('p', { class: 'muted' }, 'Henüz bağlı istemci yok.'),
   )
   $main.replaceChildren(...parts)
 }

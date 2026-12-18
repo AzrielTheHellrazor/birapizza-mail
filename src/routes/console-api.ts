@@ -14,6 +14,7 @@ import { parseBody, parseWith } from '../lib/validation.js'
 import { LogQuerySchema, queryLogs } from '../logs/query.js'
 import { type AppService, serializeApp, serializeKey } from '../services/apps.js'
 import type { BaseAddressService } from '../services/base-addresses.js'
+import { type OAuthService, serializeGrant } from '../services/oauth.js'
 import { type PassTokenService, serializePassToken } from '../services/pass-tokens.js'
 import {
   type PassService,
@@ -59,6 +60,7 @@ export function consoleApiRoutes(deps: {
   setup: SetupService
   addresses: BaseAddressService
   passTokens: PassTokenService
+  oauth: OAuthService
   mxHost: string
   /** The tenant routers (accounts, messages, domains, webhooks, addresses), by path. */
   tenant: [string, Hono<AppEnv>][]
@@ -224,6 +226,19 @@ export function consoleApiRoutes(deps: {
       parseWith(IdParam, c.req.param('id')),
     )
     return c.json({ token: serializePassToken(record) })
+  })
+
+  // OAuth connections (claude.ai connectors and the like) this guest allowed.
+  router.get('/oauth/grants', async (c) => {
+    const grants = await deps.oauth.listGrants({ role: 'guest', passId: c.get('pass').id })
+    return c.json({ grants: grants.map(serializeGrant) })
+  })
+  router.delete('/oauth/grants/:id', async (c) => {
+    const id = parseWith(IdParam, c.req.param('id'))
+    if (!(await deps.oauth.revoke({ role: 'guest', passId: c.get('pass').id }, id))) {
+      throw notFound('Connection')
+    }
+    return c.json({ revoked: true })
   })
 
   router.get('/logs', async (c) => {

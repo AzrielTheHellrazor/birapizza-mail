@@ -22,6 +22,7 @@ import { adminUiRoutes } from './routes/admin/ui.js'
 import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
+import { consoleOAuthRoutes, oauthRoutes } from './routes/oauth.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
@@ -41,6 +42,7 @@ import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
 import { MagicLinkService } from './services/magic-links.js'
 import { MessageStore } from './services/messages.js'
+import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
@@ -61,9 +63,20 @@ export interface AppDeps {
   resolver?: DomainResolver
   /** Rspamd scan of outgoing mail. */
   outboundScan?: OutboundScanOptions
+  /** MCP OAuth state (tests replace the CIMD fetcher through it). */
+  oauthService?: OAuthService
 }
 
-export function createApp({ db, config, logger, blobs, listen, resolver, outboundScan }: AppDeps) {
+export function createApp({
+  db,
+  config,
+  logger,
+  blobs,
+  listen,
+  resolver,
+  outboundScan,
+  oauthService,
+}: AppDeps) {
   setBaseDomain(config.MAIL_BASE_DOMAIN)
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
   const store = new MessageStore(db, blobs)
@@ -128,6 +141,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
   const guestSessions = new GuestSessions(config.ADMIN_TOKEN)
   const passes = new PassService(db)
   const passTokens = new PassTokenService(db)
+  const oauth = oauthService ?? new OAuthService(db)
   const magicLinks = new MagicLinkService(db, emails, queue)
   // Guests' login links are magic links of the base domain app (`bira`).
   const loginApp = async () => {
@@ -148,6 +162,21 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
     },
   }
   app.route('/admin/ui', adminUiRoutes())
+  // OAuth for MCP clients (claude.ai custom connectors): discovery, register, token, consent.
+  const oauthUrls = { issuer: publicApiUrl, resource: `${publicApiUrl}/mcp` }
+  app.route('/', oauthRoutes({ oauth, urls: oauthUrls, logger }))
+  app.route(
+    '/console/oauth',
+    consoleOAuthRoutes({
+      oauth,
+      urls: oauthUrls,
+      adminSessions,
+      guestSessions,
+      passes,
+      apps,
+      logger,
+    }),
+  )
   app.route(
     '/mcp',
     mcpRoutes({
@@ -155,9 +184,18 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
       apps,
       passTokens,
       guestSessions,
-      fetchApi: (req) => Promise.resolve(app.fetch(req)),
+      fetchApi: (req, env) => Promise.resolve(app.fetch(req, env)),
       apiUrl: publicApiUrl,
       logger,
+      resourceMetadataUrl: `${publicApiUrl}/.well-known/oauth-protected-resource/mcp`,
+      extraTokens: async (token) => {
+        const sub = await oauth.verifyAccess(token)
+        if (!sub) return null
+        if (sub.appId) return { scope: 'app', subject: sub.appId }
+        return sub.role === 'admin'
+          ? { scope: 'admin' }
+          : { scope: 'guest', subject: sub.passId as string }
+      },
     }),
   )
   app.route(
@@ -170,6 +208,7 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
       setup,
       addresses: baseAddresses,
       passTokens,
+      oauth,
       mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
       tenant: [
         ['/accounts', accountRoutes],
@@ -211,6 +250,15 @@ export function createApp({ db, config, logger, blobs, listen, resolver, outboun
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
+  app.get('/admin/oauth/grants', async (c) =>
+    c.json({ grants: (await oauth.listGrants({ role: 'admin' })).map(serializeGrant) }),
+  )
+  app.delete('/admin/oauth/grants/:id', async (c) => {
+    if (!(await oauth.revoke({ role: 'admin' }, parseWith(z.uuid(), c.req.param('id'))))) {
+      throw new ApiError(404, 'not_found', 'Connection not found')
+    }
+    return c.json({ revoked: true })
+  })
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin', adminOverviewRoutes(db))

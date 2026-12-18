@@ -35,9 +35,22 @@ export function adminAuth(adminToken: string, sessions?: AdminSessions) {
   })
 }
 
+/**
+ * Env key for in-process calls (MCP over OAuth, scoped to one app): the request acts as that app
+ * without an API key. Only code holding the app object can set it; network requests never do.
+ */
+export const INTERNAL_APP = Symbol('biramail.internalApp')
+
 /** Authenticates an app API key and scopes the request to that app. */
 export function appAuth(apps: AppService) {
   return createMiddleware<AppEnv>(async (c, next) => {
+    const internal = (c.env as Record<symbol, unknown> | undefined)?.[INTERNAL_APP]
+    if (typeof internal === 'string') {
+      const app = await apps.get(internal)
+      if (app.status !== 'active') throw forbidden('This app is suspended')
+      c.set('app', app)
+      return next()
+    }
     const token = bearerToken(c.req.header('authorization'))
     const parsed = token ? parseApiKey(token) : null
     if (!token || !parsed) throw unauthorized()
