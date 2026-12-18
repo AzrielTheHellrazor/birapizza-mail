@@ -14,6 +14,7 @@ import { parseBody, parseWith } from '../lib/validation.js'
 import { LogQuerySchema, queryLogs } from '../logs/query.js'
 import { type AppService, serializeApp, serializeKey } from '../services/apps.js'
 import type { BaseAddressService } from '../services/base-addresses.js'
+import { type PassTokenService, serializePassToken } from '../services/pass-tokens.js'
 import {
   type PassService,
   passCeilings,
@@ -57,6 +58,7 @@ export function consoleApiRoutes(deps: {
   apps: AppService
   setup: SetupService
   addresses: BaseAddressService
+  passTokens: PassTokenService
   mxHost: string
   /** The tenant routers (accounts, messages, domains, webhooks, addresses), by path. */
   tenant: [string, Hono<AppEnv>][]
@@ -206,6 +208,23 @@ export function consoleApiRoutes(deps: {
     await next()
   })
   for (const [path, routes] of deps.tenant) router.route(`/apps/:appId/v1${path}`, routes)
+
+  // Bearer tokens for MCP clients, acting as this guest.
+  router.get('/tokens', async (c) =>
+    c.json({ tokens: (await deps.passTokens.list(c.get('pass'))).map(serializePassToken) }),
+  )
+  router.post('/tokens', async (c) => {
+    const body = await parseBody(c, CreateKeyBody)
+    const { token, record } = await deps.passTokens.create(c.get('pass'), body.name)
+    return c.json({ token: { ...serializePassToken(record), token } }, 201)
+  })
+  router.delete('/tokens/:id', async (c) => {
+    const record = await deps.passTokens.revoke(
+      c.get('pass'),
+      parseWith(IdParam, c.req.param('id')),
+    )
+    return c.json({ token: serializePassToken(record) })
+  })
 
   router.get('/logs', async (c) => {
     const own = (await passes.appsOf(c.get('pass').id)).map((a) => a.id)
