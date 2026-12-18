@@ -30,6 +30,9 @@ describe('admin panel', () => {
     const file = join(tmpdir(), `panel-${process.pid}.js`)
     writeFileSync(file, PANEL_JS)
     execFileSync(process.execPath, ['--check', file])
+    // Raw message downloads must use the role-aware BASE prefix so guest sessions work too.
+    expect(PANEL_JS).not.toContain("'/admin/apps/'")
+    expect(PANEL_JS).toContain("BASE + '/apps/'")
   })
 
   it('redirects to login without a session and serves the login page with a CSP', async () => {

@@ -779,7 +779,7 @@ async function pageMessage(appId, accId, msgId) {
   await apps()
   const { message: m } = await appApi(appId, 'GET', '/accounts/' + accId + '/messages/' + msgId)
   const download = async () => {
-    const res = await fetch('/admin/apps/' + appId + '/v1/accounts/' + accId + '/messages/' + msgId + '/raw', { credentials: 'same-origin', headers: { 'x-biramail-ui': '1' } })
+    const res = await fetch(BASE + '/apps/' + appId + '/v1/accounts/' + accId + '/messages/' + msgId + '/raw', { credentials: 'same-origin', headers: { 'x-biramail-ui': '1' } })
     if (!res.ok) { toast(t('Download failed: ') + res.status); return }
     const url = URL.createObjectURL(await res.blob())
     const link = h('a', { href: url, download: msgId + '.eml' })
