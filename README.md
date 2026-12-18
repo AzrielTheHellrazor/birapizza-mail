@@ -333,7 +333,10 @@ tekrar dener), `reject` `550 5.7.1`. Sonuç `X-Spam`, `X-Spam-Score`, `X-Rspamd-
 `X-Rspamd-Symbols` başlıklarıyla yazılır; gönderenin koyduğu aynı adlı başlıklar silinir. Rspamd
 cevap vermezse ya da hata verirse (`RSPAMD_TIMEOUT_MS`, 15 sn) mail taranmadan kabul edilir.
 Üretimde Rspamd ve Redis aynı compose yığınında yan konteyner olarak çalışır, dışarıya port açmaz;
-greylisting kapalıdır.
+greylisting kapalıdır. Rspamd DNS sorgularını kendi yanındaki özyinelemeli resolver'a (unbound)
+sorar, çünkü DNS kara listeleri (Spamhaus, DNSWL, URIBL) büyük paylaşımlı resolver'lardan gelen
+sorguları reddeder. Compose `.env`'inde `SPAMHAUS_DQS_KEY` varsa Spamhaus kuralları DQS üzerinden
+çalışır (ücretsiz anahtar, ZRD ve AuthBL dahil).
 
 ### Yönlendirme
 

@@ -28,13 +28,23 @@ Until the MX cutover the mail ports are published only on 127.0.0.1 high ports
 Traefik keeps 80/443. Inbound SMTP (`SMTP_INBOUND_PORT=0`) and outbound
 delivery (`OUTBOUND_ENABLED=false`) start switched off.
 
+## Rspamd and DNS blocklists
+
+Rspamd resolves through the `unbound` service, a recursive resolver in its
+network namespace, because DNS blocklists refuse queries from big shared
+resolvers. Spamhaus also refuses cloud IPs on its public mirrors, so put the
+free DQS key in `.env` as `SPAMHAUS_DQS_KEY=<key>` (the same key the app reads
+from `app.env` for the outbound blocklist check); Rspamd then queries
+`<key>.zen.dq.spamhaus.net` and the other DQS zones. Check with
+`docker compose exec rspamd rspamadm configdump rbl | grep dq.spamhaus`.
+
 ## MX cutover
 
 Every step needs Batu's approval. MX stays `mail.bira.pizza`; only the owner of
 the host ports changes.
 
 1. Certificates: in `.env` set `COMPOSE_PROFILES=certs` and `TRAEFIK_ACME_DIR`
-   (the folder holding Traefik's `acme.json`). The `certs` service writes
+   (the folder holding Traefik's `acme.json`, `/server/services/traefik` on the devserver). The `certs` service writes
    `/var/lib/biramail-certs/<domain>/cert.pem` and `key.pem`; the app re-reads
    them hourly.
 2. `app.env`:
@@ -92,7 +102,7 @@ Outbound, the worker honours other domains' MTA-STS policies
 | File | Content | Changed by |
 | --- | --- | --- |
 | `docker-compose.yml` | copy of `deploy/docker-compose.yml` from the deployed commit | each deploy |
-| `.env` | `BIRAMAIL_HOST`, `TRAEFIK_ENTRYPOINT`, `BIRAMAIL_TAG` | `BIRAMAIL_TAG` by each deploy |
+| `.env` | `BIRAMAIL_HOST`, `TRAEFIK_ENTRYPOINT`, `BIRAMAIL_TAG`, compose switches (`PUBLISH_*`, `DISCOVERY_RULE`, `SPAMHAUS_DQS_KEY` for Rspamd) | `BIRAMAIL_TAG` by each deploy |
 | `app.env` | `DATABASE_URL`, `ADMIN_TOKEN`, feature switches | by hand only |
 | `db.env` | Postgres user, db name and password | by hand only |
 | `deploy.sh` | copy of `deploy/remote-deploy.sh` | `server-setup.sh` |
