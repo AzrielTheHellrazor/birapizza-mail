@@ -322,7 +322,7 @@ async function pageApp(id) {
       h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + ' anahtarı iptal edilsin mi?')) return; await api('DELETE', '/apps/' + id + '/keys/' + k.id); reload() } }, 'İptal et'))))),
     h('h2', {}, 'DNS kayıtları'),
     table(['Tür', 'Ad', 'Değer'], records.map((r) => h('tr', {},
-      h('td', {}, r.type), h('td', { class: 'mono' }, r.name), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
+      h('td', {}, r.type), h('td', { class: 'mono' }, r.name + (r.optional ? ' (isteğe bağlı)' : '')), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
     ...(await appSections(id, a)),
   )
 }
@@ -608,7 +608,7 @@ async function pageDomain(appId, domainId) {
     h('h1', {}, d.domain + ' ', badge(d.status === 'verified' ? 'doğrulandı' : 'bekliyor', d.status === 'verified' ? 's-active' : 's-queued')),
     h('p', { class: 'muted' }, 'Bu kayıtları alan adının DNS kayıtlarına ekleyin, sonra “DNS kontrol” düğmesine basın. Doğrulama için TXT kaydı yeterli; diğerleri teslim edilebilirlik için.'),
     table(['Tür', 'Ad', 'Değer'], records.map((r) => h('tr', {},
-      h('td', {}, r.type), h('td', { class: 'mono' }, r.name), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
+      h('td', {}, r.type), h('td', { class: 'mono' }, r.name + (r.optional ? ' (isteğe bağlı)' : '')), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
     h('div', { class: 'row more' },
       h('button', { onclick: async () => {
         checks.replaceChildren(h('p', { class: 'muted' }, 'DNS kontrol ediliyor…'))
@@ -902,7 +902,7 @@ function renderSetupResult(r) {
     r.domains.length ? h('h2', {}, 'Kendi alan adlarınızın DNS kayıtları') : '',
     ...r.domains.map((x) => h('div', { class: 'more' },
       h('strong', {}, x.domain.domain + ' '), h('a', { href: '#/apps/' + r.app.id + '/domains/' + x.domain.id, onclick: () => { wizard.result = null } }, 'doğrula →'),
-      table(['Tür', 'Ad', 'Değer'], x.records.map((rec) => h('tr', {}, h('td', {}, rec.type), h('td', { class: 'mono' }, rec.name), h('td', { class: 'mono wrap' }, (rec.priority ? rec.priority + ' ' : '') + rec.value)))))),
+      table(['Tür', 'Ad', 'Değer'], x.records.map((rec) => h('tr', {}, h('td', {}, rec.type), h('td', { class: 'mono' }, rec.name + (rec.optional ? ' (isteğe bağlı)' : '')), h('td', { class: 'mono wrap' }, (rec.priority ? rec.priority + ' ' : '') + rec.value)))))),
     h('div', { class: 'row more' }, h('button', { onclick: done }, 'Kaydettim, uygulamaya git')),
   )
 }

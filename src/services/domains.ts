@@ -130,6 +130,39 @@ export interface DomainCheck {
   dmarc: boolean
 }
 
+/**
+ * Optional records: SRV records let mail clients find the servers (RFC 6186, RFC 8314) and
+ * Outlook find autodiscover; TLS-RPT asks other MTAs to report TLS problems with our MX.
+ */
+export function clientRecords(
+  domain: string,
+  o: { clientHost: string; apiHost?: string; tlsRptRua?: string },
+) {
+  const srv = (service: string, port: number, target = o.clientHost) => ({
+    type: 'SRV',
+    name: `${service}._tcp.${domain}`,
+    value: `0 1 ${port} ${target}`,
+    optional: true,
+  })
+  return [
+    srv('_submissions', 465),
+    srv('_submission', 587),
+    srv('_imaps', 993),
+    srv('_imap', 143),
+    ...(o.apiHost ? [srv('_autodiscover', 443, o.apiHost)] : []),
+    ...(o.tlsRptRua
+      ? [
+          {
+            type: 'TXT',
+            name: `_smtp._tls.${domain}`,
+            value: `v=TLSRPTv1; rua=${o.tlsRptRua}`,
+            optional: true,
+          },
+        ]
+      : []),
+  ]
+}
+
 const flat = (records: string[][]) => records.map((r) => r.join(''))
 
 /** Custom domains of an app; every method is scoped to the calling app. */
@@ -140,6 +173,12 @@ export class DomainService {
       mailBaseDomain: string
       mxHost: string
       resolver?: DomainResolver
+      /** Host mail clients use (SRV records). Default: mxHost. */
+      clientHost?: string
+      /** Public API host, which answers Outlook autodiscover (SRV record). */
+      apiHost?: string
+      /** `rua` of the TLS-RPT record. */
+      tlsRptRua?: string
     },
   ) {}
 
@@ -208,6 +247,11 @@ export class DomainService {
       { type: 'TXT', name: d.domain, value: `v=spf1 a:${this.opts.mxHost} ~all` },
       { type: 'TXT', name: `${key.selector}._domainkey.${d.domain}`, value: dkimTxt(key) },
       { type: 'TXT', name: `_dmarc.${d.domain}`, value: 'v=DMARC1; p=none; adkim=s; aspf=r' },
+      ...clientRecords(d.domain, {
+        clientHost: this.opts.clientHost ?? this.opts.mxHost,
+        apiHost: this.opts.apiHost,
+        tlsRptRua: this.opts.tlsRptRua,
+      }),
     ]
   }
 

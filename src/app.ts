@@ -7,6 +7,7 @@ import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { setBaseDomain } from './lib/base-domain.js'
 import { ApiError } from './lib/errors.js'
+import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import type { Logger } from './lib/logger.js'
 import { parseWith } from './lib/validation.js'
 import { mcpRoutes } from './mcp/server.js'
@@ -19,6 +20,7 @@ import { adminOverviewRoutes } from './routes/admin/overview.js'
 import { adminPassRoutes } from './routes/admin/passes.js'
 import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
+import { clientConfigRoutes } from './routes/client-config.js'
 import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
@@ -54,7 +56,17 @@ import { UnsubscribeTokens } from './unsubscribe/token.js'
 export interface AppDeps {
   db: Db
   config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'> &
-    Partial<Pick<Config, 'FORWARD_MAX_TARGETS' | 'PUBLIC_API_URL' | 'BASE_DOMAIN_APP'>>
+    Partial<
+      Pick<
+        Config,
+        | 'FORWARD_MAX_TARGETS'
+        | 'PUBLIC_API_URL'
+        | 'BASE_DOMAIN_APP'
+        | 'MAIL_CLIENT_HOST'
+        | 'MTA_STS_MODE'
+        | 'MTA_STS_MAX_AGE'
+      >
+    >
   logger: Logger
   blobs: BlobStore
   /** Postgres LISTEN, for JMAP push. */
@@ -66,6 +78,10 @@ export interface AppDeps {
   /** MCP OAuth state (tests replace the CIMD fetcher through it). */
   oauthService?: OAuthService
 }
+
+/** Where TLS reports for our domains go: our report sink address and the HTTPS endpoint. */
+export const tlsRptRua = (baseDomain: string, publicApiUrl: string) =>
+  `mailto:${TLS_REPORT_LOCAL_PART}@${baseDomain},${publicApiUrl}/tlsrpt`
 
 export function createApp({
   db,
@@ -121,6 +137,9 @@ export function createApp({
     mailBaseDomain: config.MAIL_BASE_DOMAIN,
     mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
     resolver,
+    clientHost: config.MAIL_CLIENT_HOST,
+    apiHost: new URL(publicApiUrl).hostname,
+    tlsRptRua: tlsRptRua(config.MAIL_BASE_DOMAIN, publicApiUrl),
   })
   const webhookService = new WebhookService(db)
   const baseAddresses = new BaseAddressService(db)
@@ -262,6 +281,22 @@ export function createApp({
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin', adminOverviewRoutes(db))
+
+  // Public: mail client autoconfiguration, MTA-STS policy and TLS reports.
+  const mailHost = config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN
+  app.route(
+    '/',
+    clientConfigRoutes({
+      db,
+      logger,
+      servers: { host: config.MAIL_CLIENT_HOST ?? mailHost },
+      sts: {
+        mode: config.MTA_STS_MODE ?? 'testing',
+        mx: [mailHost],
+        maxAge: config.MTA_STS_MAX_AGE ?? 604_800,
+      },
+    }),
+  )
 
   // Public: one-click unsubscribe links in mail (RFC 8058).
   app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))

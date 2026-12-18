@@ -6,7 +6,11 @@ export const RESERVED_LOCAL_PARTS: ReadonlySet<string> = new Set([
   'abuse',
   'hostmaster',
   'mailer-daemon',
+  'tls-reports',
 ])
+
+/** `tls-reports@<base domain>` receives TLS reports (RFC 8460); they are parsed and logged. */
+export const TLS_REPORT_LOCAL_PART = 'tls-reports'
 
 /**
  * Mailbox local part. Deliberately stricter than RFC 5321: lowercase letters, digits and `.`, `_`, `-`;

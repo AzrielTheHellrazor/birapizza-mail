@@ -1,3 +1,4 @@
+import { simpleParser } from 'mailparser'
 import {
   SMTPServer,
   type SMTPServerAddress,
@@ -8,6 +9,7 @@ import type { Forwarder } from '../forwarding/forwarder.js'
 import { Srs } from '../forwarding/srs.js'
 import { hasFeature } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
+import { logTlsReport, parseTlsReport } from '../protocols/mta-sts.js'
 import type { AccountService } from '../services/accounts.js'
 import type { MessageStore } from '../services/messages.js'
 import {
@@ -45,6 +47,8 @@ export interface InboundSmtpOptions {
   spam?: SpamChecker
   /** Account forwarding. Without it forwarding settings are ignored. */
   forwarding?: { forwarder: Forwarder; srs: Srs }
+  /** Address whose mail is TLS reports (RFC 8460): parsed and logged, never stored. */
+  tlsReportAddress?: string
 }
 
 /** Scanner headers a sender could set to look clean; ours replace them. */
@@ -142,6 +146,28 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
     return Srs.isSrs(local) && opts.forwarding.srs.reverse(local) !== null
   }
 
+  const reportSink = opts.tlsReportAddress?.toLowerCase()
+  const isReportSink = (address: string) =>
+    reportSink !== undefined && address.trim().toLowerCase() === reportSink
+
+  async function readTlsReports(raw: Buffer, session: SMTPServerSession): Promise<void> {
+    try {
+      const parsed = await simpleParser(raw)
+      const parts = parsed.attachments.filter(
+        (a) => /tlsrpt|json|gzip/i.test(a.contentType) || /\.json(\.gz)?$/i.test(a.filename ?? ''),
+      )
+      if (parts.length === 0) throw new Error('no report attachment')
+      for (const part of parts) logTlsReport(opts.logger, parseTlsReport(part.content), 'mail')
+    } catch (err) {
+      opts.logger.warn('tls report unreadable', {
+        via: 'mail',
+        session: session.id,
+        from: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
+        error: String(err),
+      })
+    }
+  }
+
   return new SMTPServer({
     name: opts.hostname,
     banner: 'biramail ESMTP',
@@ -175,6 +201,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
       if (session.envelope.rcptTo.length >= maxRecipients) {
         return callback(smtpError(452, '4.5.3 Too many recipients'))
       }
+      if (isReportSink(address.address)) return callback()
       opts.accounts
         .findForDelivery(address.address)
         .then((found) => {
@@ -233,6 +260,10 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           const junk = verdict.action === 'junk' || spam.action === 'junk'
           const extraHeaders = (auth?.headers ?? '') + (scan ? spamHeaders(scan, junk) : '')
           for (const rcpt of session.envelope.rcptTo) {
+            if (isReportSink(rcpt.address)) {
+              await readTlsReports(raw, session)
+              continue
+            }
             const found = await opts.accounts.findForDelivery(rcpt.address)
             if (!found && isSrsBounce(rcpt.address)) {
               // The forwarding target rejected after accepting. The outbound queue already

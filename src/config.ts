@@ -126,6 +126,23 @@ const ConfigSchema = z.object({
   IMAP_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   /** IMAP with implicit TLS (993 in production). 0 disables it. Needs SMTP_TLS_*. */
   IMAPS_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  /**
+   * Host name mail clients connect to (IMAP, POP3, submission), announced by autoconfig,
+   * autodiscover and .mobileconfig. Default: SMTP_HOSTNAME, else MAIL_BASE_DOMAIN.
+   */
+  MAIL_CLIENT_HOST: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
+  /** MTA-STS policy mode served at https://mta-sts.<domain>/.well-known/mta-sts.txt. */
+  MTA_STS_MODE: z.enum(['none', 'testing', 'enforce']).default('testing'),
+  /** MTA-STS max_age in seconds (RFC 8461: up to a year). */
+  MTA_STS_MAX_AGE: z.coerce.number().int().min(86_400).max(31_557_600).default(604_800),
+  /**
+   * Honour other domains' MTA-STS policies on outbound delivery: `enforce` policies require a
+   * verified TLS connection to a listed MX. `false` only logs what would have happened.
+   */
+  OUTBOUND_MTA_STS: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
 })
 
 export type Config = z.infer<typeof ConfigSchema>
