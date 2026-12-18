@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { BiraMail, verifyWebhook } from '../sdk/src/index.js'
+import { BiraMail, Biramail, verifyWebhook } from '../sdk/src/index.js'
 import { silentLogger } from '../src/lib/logger.js'
 import { WebhookDispatcher } from '../src/webhooks/dispatcher.js'
 import { setupTestApp } from './helpers.js'
@@ -17,7 +17,7 @@ async function client() {
   const a = await t.appWithKey('shop')
   const fetchViaApp = ((input: string | URL | Request, init?: RequestInit) =>
     t.app.request(String(input), init)) as typeof fetch
-  return new BiraMail(a.key, { baseUrl: 'http://biramail.test', fetch: fetchViaApp })
+  return new Biramail(a.key, { baseUrl: 'http://biramail.test', fetch: fetchViaApp })
 }
 
 describe('SDK', () => {
@@ -137,5 +137,18 @@ describe('SDK', () => {
     // Node's IncomingHttpHeaders shape (plain object) works too.
     const plain = Object.fromEntries(hit.headers.entries())
     expect(verifyWebhook(hit.body, plain, secret).type).toBe('email.sent')
+  })
+
+  it('needs a base URL and keeps the old class name', () => {
+    const saved = process.env.BIRAMAIL_BASE_URL
+    delete process.env.BIRAMAIL_BASE_URL
+    try {
+      expect(() => new Biramail('bm_x')).toThrow(/baseUrl/)
+      process.env.BIRAMAIL_BASE_URL = 'https://api.example.com/'
+      expect(new BiraMail('bm_x')).toBeInstanceOf(Biramail)
+    } finally {
+      if (saved === undefined) delete process.env.BIRAMAIL_BASE_URL
+      else process.env.BIRAMAIL_BASE_URL = saved
+    }
   })
 })

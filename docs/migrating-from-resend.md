@@ -64,7 +64,7 @@ to Resend-only endpoints. Don't use them against biramail; see [What's different
 
 ## Option B: the biramail SDK
 
-The [`@birapizza/mail`](../sdk/README.md) SDK keeps Resend's shapes (`emails.send`,
+The [`biramail`](../sdk/README.md) SDK keeps Resend's shapes (`emails.send`,
 `batch.send`, `{ data, error }`) and adds biramail's features: templates, accounts, invites,
 magic links, domains, webhooks and `verifyWebhook`. Errors come back as
 `{ statusCode, name, message, details }` like Resend's. In most code the switch is:
@@ -72,8 +72,8 @@ magic links, domains, webhooks and `verifyWebhook`. Errors come back as
 ```diff
 - import { Resend } from 'resend'
 - const resend = new Resend(process.env.RESEND_API_KEY)
-+ import { BiraMail } from '@birapizza/mail'
-+ const resend = new BiraMail(process.env.BIRAMAIL_API_KEY!, { baseUrl: process.env.BIRAMAIL_BASE_URL })
++ import { Biramail } from 'biramail'
++ const resend = new Biramail(process.env.BIRAMAIL_API_KEY!, { baseUrl: process.env.BIRAMAIL_BASE_URL })
 ```
 
 The SDK isn't on npm yet: build it with `npm run build:sdk` and depend on the `sdk/` folder.

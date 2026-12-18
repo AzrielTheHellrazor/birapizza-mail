@@ -1,7 +1,7 @@
 {
-  "name": "@birapizza/mail",
+  "name": "biramail",
   "version": "0.1.0",
-  "description": "TypeScript client for the biramail API (Resend-compatible sending, accounts, webhooks)",
+  "description": "TypeScript client for biramail, the self-hosted multi-tenant mail server (Resend-compatible sending, accounts, webhooks)",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -20,6 +20,19 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"
+  },
+  "keywords": [
+    "email",
+    "smtp",
+    "resend",
+    "jmap",
+    "self-hosted",
+    "biramail"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/batuyilmazer/birapizza-mail.git",
+    "directory": "sdk"
   },
   "license": "MIT",
   "private": true

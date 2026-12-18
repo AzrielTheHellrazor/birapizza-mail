@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 /** API error, as returned in `{ error }`. */
-export interface BiraMailError {
+export interface BiramailError {
   /** HTTP status, or 0 when the request never got a response. */
   statusCode: number
   /** Stable machine-readable code, e.g. `validation_error`, `daily_limit_reached`. */
@@ -11,7 +11,7 @@ export interface BiraMailError {
 }
 
 /** Every call resolves to `{ data, error }` (the Resend SDK convention); it never throws for API errors. */
-export type Result<T> = { data: T; error: null } | { data: null; error: BiraMailError }
+export type Result<T> = { data: T; error: null } | { data: null; error: BiramailError }
 
 export interface Tag {
   name: string
@@ -184,7 +184,7 @@ export interface WebhookEvent<T = Record<string, unknown>> {
 }
 
 export interface ClientOptions {
-  /** Defaults to `BIRAMAIL_BASE_URL` or https://api.mail.bira.pizza. */
+  /** Your server's API URL, e.g. https://api.example.com. Defaults to `BIRAMAIL_BASE_URL`. */
   baseUrl?: string
   /** Custom fetch (tests, proxies). */
   fetch?: typeof fetch
@@ -220,8 +220,11 @@ function emailBody(o: SendEmailOptions | BatchEmailOptions) {
   }
 }
 
-/** Client for the biramail API. `new BiraMail(process.env.BIRAMAIL_API_KEY)`. */
-export class BiraMail {
+/**
+ * Client for a biramail server.
+ * `new Biramail(process.env.BIRAMAIL_API_KEY, { baseUrl: process.env.BIRAMAIL_BASE_URL })`.
+ */
+export class Biramail {
   private readonly baseUrl: string
   private readonly fetchImpl: typeof fetch
 
@@ -229,12 +232,14 @@ export class BiraMail {
     private readonly apiKey: string,
     opts: ClientOptions = {},
   ) {
-    if (!apiKey) throw new Error('BiraMail: missing API key')
-    this.baseUrl = (
-      opts.baseUrl ??
-      process.env.BIRAMAIL_BASE_URL ??
-      'https://api.mail.bira.pizza'
-    ).replace(/\/+$/, '')
+    if (!apiKey) throw new Error('biramail: missing API key')
+    const baseUrl = opts.baseUrl ?? process.env.BIRAMAIL_BASE_URL
+    if (!baseUrl) {
+      throw new Error(
+        'biramail: missing baseUrl (or BIRAMAIL_BASE_URL), e.g. https://api.example.com',
+      )
+    }
+    this.baseUrl = baseUrl.replace(/\/+$/, '')
     this.fetchImpl = opts.fetch ?? fetch
   }
 
@@ -509,11 +514,11 @@ export function verifyWebhook<T = Record<string, unknown>>(
   const id = header(headers, 'webhook-id') ?? header(headers, 'svix-id')
   const ts = header(headers, 'webhook-timestamp') ?? header(headers, 'svix-timestamp')
   const sigs = header(headers, 'webhook-signature') ?? header(headers, 'svix-signature')
-  if (!id || !ts || !sigs) throw new Error('BiraMail webhook: missing signature headers')
+  if (!id || !ts || !sigs) throw new Error('biramail webhook: missing signature headers')
   const timestamp = Number(ts)
   const now = opts.now ?? Math.floor(Date.now() / 1000)
   if (!Number.isInteger(timestamp) || Math.abs(now - timestamp) > (opts.toleranceSeconds ?? 300)) {
-    throw new Error('BiraMail webhook: timestamp outside tolerance')
+    throw new Error('biramail webhook: timestamp outside tolerance')
   }
   const key = Buffer.from(secret.startsWith('whsec_') ? secret.slice(6) : secret, 'base64')
   const expected = Buffer.from(
@@ -525,8 +530,15 @@ export function verifyWebhook<T = Record<string, unknown>>(
     const given = Buffer.from(sig)
     return given.length === expected.length && timingSafeEqual(given, expected)
   })
-  if (!ok) throw new Error('BiraMail webhook: invalid signature')
+  if (!ok) throw new Error('biramail webhook: invalid signature')
   return JSON.parse(payload) as WebhookEvent<T>
 }
 
-export default BiraMail
+/** @deprecated Old name, kept for existing code: use `Biramail`. */
+export const BiraMail = Biramail
+/** @deprecated Old name, kept for existing code: use `Biramail`. */
+export type BiraMail = Biramail
+/** @deprecated Old name, kept for existing code: use `BiramailError`. */
+export type BiraMailError = BiramailError
+
+export default Biramail
