@@ -157,6 +157,7 @@ set in `app.env`; without them they are only written to the logs.
 | Script | When | What |
 | --- | --- | --- |
 | `backup.sh` | daily 04:45 | `pg_dump -Fc` into `/server/backups/biramail/snapshots/<UTC time>/db.dump`, then new blobs into the shared mirror `/server/backups/biramail/blobs/` and a check that every blob the dump references is there. Snapshots older than 14 days (`KEEP_DAYS`) are deleted; the blob mirror only grows. |
+| `offsite.sh` | after `backup.sh` | Copies new blobs and snapshots to Cloudflare R2 (see below). |
 | `restore-test.sh` | Sundays 05:30 | Restores the newest dump into a throwaway `postgres:16-alpine` container without network, checks the tables and verifies the SHA-256 of every referenced blob. Fails if the newest snapshot is older than 2 days. Sends a low-priority "ok" too, so silence means something is wrong. |
 | `watchdog.sh` | every 5 minutes | Alerts when `app` or `db` is not running and healthy or `https://<host>/health/ready` fails; reminds hourly while it stays down and reports the recovery. |
 
@@ -174,8 +175,40 @@ cp -a -n /server/backups/biramail/blobs/. "$(docker volume inspect -f '{{.Mountp
 docker compose start app
 ```
 
-Off-site copies (Cloudflare R2) are not set up yet; until then the backups
-live on the same server.
+### Off-site copies (Cloudflare R2)
+
+`offsite.sh` runs at the end of `backup.sh` when
+`/server/services/biramail/offsite.env` exists (root, mode 600; variables are
+listed at the top of the script). It only sends PUT requests with
+`If-None-Match: *`: no listing, reading or deleting, and nothing is
+overwritten. What was uploaded is remembered in
+`/server/backups/biramail/offsite/`, so each file goes up once. With
+`OFFSITE_ENCRYPTION_KEY_FILE` set, files are encrypted with
+`openssl enc -aes-256-cbc -pbkdf2 -iter 200000` first and get a `.enc` suffix.
+Keep a copy of that key somewhere other than the server, or the off-site copy
+cannot be read.
+
+Retention lives in the bucket, not in the script:
+
+| Bucket rule | Prefix | Setting |
+| --- | --- | --- |
+| Lifecycle `snapshots-35d` | `snapshots/` | delete 35 days after upload |
+| Lock `snapshots-30d` | `snapshots/` | no delete or overwrite for 30 days |
+| Lock `blobs-90d` | `blobs/` | no delete or overwrite for 90 days |
+
+Blobs are never deleted, the same as in the local mirror.
+
+Staying inside the R2 free tier (10 GB-month storage, 1M Class A and 10M
+Class B operations a month, free egress): the bucket must use the Standard
+storage class (Infrequent Access has no free tier). The script refuses to
+upload, and alerts, when blobs plus 35 daily dumps would pass
+`OFFSITE_MAX_BYTES` (8 GiB), and makes at most `OFFSITE_MAX_PUTS` (20000)
+PUTs a run, about 620k a month at most.
+
+Restoring from R2: download the files with any S3 client (an R2 token with
+read access), decrypt each `.enc` file with
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:<key> -in <f>.enc -out <f>`,
+put them back under `/server/backups/biramail/` and follow the steps above.
 
 ## Manual operations
 

@@ -13,6 +13,7 @@
 # blobs copied afterwards: every blob a dumped row points to already exists.
 # Snapshots older than KEEP_DAYS are deleted; blobs are never deleted from the
 # mirror. Any failure is pushed to ntfy (NTFY_* from app.env) and exits non-zero.
+# Afterwards offsite.sh copies new files to Cloudflare R2 when offsite.env exists.
 set -eu
 
 DIR=${BIRAMAIL_DIR:-/server/services/biramail}
@@ -80,3 +81,9 @@ trap - EXIT
 size=$(du -sh "$SNAP/db.dump" | cut -f1)
 blobs=$(wc -l < "$SNAP/blobs.txt" | tr -d ' ')
 echo "backup ok: $SNAP (db $size, $blobs blobs)"
+
+# 6. Off-site copy (Cloudflare R2) when configured. It alerts on its own; a
+# failed upload does not make the local backup a failure.
+if [ -r "${OFFSITE_ENV:-$DIR/offsite.env}" ]; then
+  sh "$SCRIPT_DIR/offsite.sh" || true
+fi

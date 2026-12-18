@@ -3,7 +3,7 @@
 #
 #   sh install-backups.sh
 #
-# Copies backup.sh, restore-test.sh, watchdog.sh and ntfy.sh next to the stack
+# Copies backup.sh, offsite.sh, restore-test.sh, watchdog.sh and ntfy.sh next to the stack
 # and adds /etc/cron.d/biramail-backup:
 #   daily 04:45 server time   backup.sh
 #   Sundays 05:30             restore-test.sh
@@ -20,6 +20,7 @@ install -m 750 "$SRC/backup.sh" "$DIR/backup.sh"
 install -m 750 "$SRC/restore-test.sh" "$DIR/restore-test.sh"
 install -m 750 "$SRC/watchdog.sh" "$DIR/watchdog.sh"
 install -m 640 "$SRC/ntfy.sh" "$DIR/ntfy.sh"
+install -m 750 "$SRC/offsite.sh" "$DIR/offsite.sh"
 install -d -m 700 /server/backups/biramail
 
 cat > /etc/cron.d/biramail-backup <<EOT
