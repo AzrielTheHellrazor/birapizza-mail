@@ -29,6 +29,7 @@ import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
+import { v1CatchAllRoutes } from './routes/v1/catch-all.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
@@ -39,6 +40,7 @@ import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { BaseAddressService } from './services/base-addresses.js'
+import { CatchAllService } from './services/catch-all.js'
 import { type DomainResolver, DomainService } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
@@ -149,6 +151,7 @@ export function createApp({
   const domainRoutes = v1DomainRoutes(domains)
   const webhookRoutes = v1WebhookRoutes(webhookService)
   const addressRoutes = v1AddressRoutes(baseAddresses)
+  const catchAllRoutes = v1CatchAllRoutes(new CatchAllService(db))
   const setup = new SetupService({
     apps,
     domains,
@@ -238,6 +241,7 @@ export function createApp({
         ['/domains', domainRoutes],
         ['/webhooks', webhookRoutes],
         ['/addresses', addressRoutes],
+        ['/catch-all', catchAllRoutes],
       ],
     }),
   )
@@ -269,6 +273,7 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/domains', domainRoutes)
   app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
+  app.route('/admin/apps/:appId/v1/catch-all', catchAllRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -320,6 +325,7 @@ export function createApp({
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
   app.route('/v1/addresses', addressRoutes)
+  app.route('/v1/catch-all', catchAllRoutes)
 
   const jmap = jmapRoutes({
     db,

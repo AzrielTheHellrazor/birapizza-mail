@@ -9,6 +9,7 @@ import type { Forwarder } from '../forwarding/forwarder.js'
 import { Srs } from '../forwarding/srs.js'
 import { hasFeature } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
+import { CATCH_ALL_KEYWORD, plusKeyword } from '../lib/plus.js'
 import { logTlsReport, parseTlsReport } from '../protocols/mta-sts.js'
 import type { AccountService } from '../services/accounts.js'
 import type { MessageStore } from '../services/messages.js'
@@ -50,6 +51,9 @@ export interface InboundSmtpOptions {
   /** Address whose mail is TLS reports (RFC 8460): parsed and logged, never stored. */
   tlsReportAddress?: string
 }
+
+/** Rspamd score from which mail that reached its account through a catch-all is junk. */
+export const CATCH_ALL_JUNK_SCORE = 4
 
 /** Scanner headers a sender could set to look clean; ours replace them. */
 const isSpamHeader = (name: string) =>
@@ -303,10 +307,27 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               })
               continue
             }
-            const mailboxIds = junk
+            // Catch-all domains draw dictionary spam: a lower score already counts as junk.
+            const rcptJunk =
+              junk || (found.catchAll === true && (scan?.score ?? 0) >= CATCH_ALL_JUNK_SCORE)
+            // `ali+faturalar@` lands in a top-level "faturalar" folder when there is one.
+            const tagBox =
+              !rcptJunk && found.tag
+                ? await opts.store.findMailboxByName(found.account.id, found.tag)
+                : null
+            const mailboxIds = rcptJunk
               ? [(await opts.store.resolveMailbox(found.account.id, 'junk')).id]
-              : undefined
-            const message = await opts.store.deliver(found.account.id, withTrace, { mailboxIds })
+              : tagBox
+                ? [tagBox.id]
+                : undefined
+            const keywords = [
+              ...(found.tag ? [plusKeyword(found.tag)] : []),
+              ...(found.catchAll ? [CATCH_ALL_KEYWORD] : []),
+            ]
+            const message = await opts.store.deliver(found.account.id, withTrace, {
+              mailboxIds,
+              keywords,
+            })
             opts.logger.info('smtp delivered', {
               session: session.id,
               remote_ip: session.remoteAddress,
@@ -316,13 +337,15 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               to: found.account.address,
               message_id: message.id,
               size: withTrace.length,
-              junk,
+              junk: rcptJunk,
+              ...(found.tag ? { tag: found.tag } : {}),
+              ...(found.catchAll ? { catch_all: true } : {}),
             })
             opts.onDelivered?.({
               accountId: found.account.id,
               messageId: message.id,
               raw: withTrace,
-              junk,
+              junk: rcptJunk,
             })
           }
           callback()

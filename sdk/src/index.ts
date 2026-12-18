@@ -95,6 +95,8 @@ export interface Account {
   display_name: string | null
   /** Copies of incoming mail go to `to`; with keep_copy false they are not kept here. */
   forwarding: { to: string[]; keep_copy: boolean }
+  /** `local+tag@` reaches this account and it may send as it. */
+  plus_addressing: boolean
   created_at: string
   updated_at: string
 }
@@ -314,6 +316,7 @@ export class BiraMail {
         password?: string
         /** null turns forwarding off. */
         forwarding?: { to: string[]; keepCopy?: boolean } | null
+        plusAddressing?: boolean
       },
     ) =>
       this.request<{ account: Account }>('PATCH', `/v1/accounts/${encodeURIComponent(id)}`, {
@@ -323,6 +326,7 @@ export class BiraMail {
           patch.forwarding === undefined
             ? undefined
             : patch.forwarding && { to: patch.forwarding.to, keep_copy: patch.forwarding.keepCopy },
+        plus_addressing: patch.plusAddressing,
       }),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
   }

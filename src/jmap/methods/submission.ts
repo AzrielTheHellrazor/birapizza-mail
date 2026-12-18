@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, type SQL, sql } from 'drizzle-orm'
 import { jmapSubmissions, mailAccounts, outboundRecipients } from '../../db/schema.js'
 import { ApiError } from '../../lib/errors.js'
+import { isOwnSender } from '../../lib/plus.js'
 import { dropHeaderFields } from '../../smtp/auth-check.js'
 import { accountOf, getIds, propertyList, utcDate, window } from '../args.js'
 import { invalidArguments, MethodError } from '../errors.js'
@@ -300,6 +301,7 @@ function envelopeOf(
   v: unknown,
   fallback: string[],
   identityEmail: string,
+  account: { address: string; plusAddressing: boolean },
 ): { mailFrom: { email: string }; rcptTo: { email: string }[] } {
   if (v === undefined || v === null) {
     return { mailFrom: { email: identityEmail }, rcptTo: fallback.map((email) => ({ email })) }
@@ -308,14 +310,14 @@ function envelopeOf(
   if (!e.mailFrom || typeof e.mailFrom.email !== 'string' || !Array.isArray(e.rcptTo)) {
     throw new SetError('invalidProperties', 'Bad envelope', ['envelope'])
   }
-  if (e.mailFrom.email.toLowerCase() !== identityEmail) throw new SetError('forbiddenMailFrom')
+  if (!isOwnSender(account, e.mailFrom.email)) throw new SetError('forbiddenMailFrom')
   const rcpt = e.rcptTo.map((r) => {
     if (typeof r?.email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(r.email)) {
       throw new SetError('invalidRecipients', 'Bad recipient address')
     }
     return { email: r.email.toLowerCase() }
   })
-  return { mailFrom: { email: identityEmail }, rcptTo: rcpt }
+  return { mailFrom: { email: e.mailFrom.email.toLowerCase() }, rcptTo: rcpt }
 }
 
 export const submissionSet: MethodDef = {
@@ -341,16 +343,17 @@ export const submissionSet: MethodDef = {
         } catch {
           throw new SetError('invalidProperties', 'Unknown email', ['emailId'])
         }
-        const address = ctx.account.address
-        if (message.from.length !== 1 || message.from[0]?.email.toLowerCase() !== address) {
-          throw new SetError('forbiddenFrom', `From must be ${address}`)
+        // The From header: the account's address or, with plus addressing, a sub-address of it.
+        const address = (message.from[0]?.email ?? '').toLowerCase()
+        if (message.from.length !== 1 || !isOwnSender(ctx.account, address)) {
+          throw new SetError('forbiddenFrom', `From must be ${ctx.account.address}`)
         }
         const fallback = [
           ...new Set(
             [...message.to, ...message.cc, ...message.bcc].map((a) => a.email.toLowerCase()),
           ),
         ]
-        const envelope = envelopeOf(obj.envelope, fallback, address)
+        const envelope = envelopeOf(obj.envelope, fallback, address, ctx.account)
         if (envelope.rcptTo.length === 0) throw new SetError('noRecipients')
         if (envelope.rcptTo.length > MAX_RECIPIENTS) throw new SetError('tooManyRecipients')
 
@@ -360,7 +363,7 @@ export const submissionSet: MethodDef = {
           queued = await ctx.queue.enqueue({
             app: ctx.app,
             accountId: ctx.account.id,
-            mailFrom: address,
+            mailFrom: envelope.mailFrom.email,
             recipients: envelope.rcptTo.map((r) => r.email),
             raw,
             summary: {
