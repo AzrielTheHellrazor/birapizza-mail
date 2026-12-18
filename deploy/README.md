@@ -48,6 +48,8 @@ the host ports changes.
    SUBMISSIONS_PORT=2465
    IMAP_PORT=2143
    IMAPS_PORT=2993
+   POP3_PORT=2110      # optional
+   POP3S_PORT=2995     # optional
    OUTBOUND_ENABLED=true
    ```
 
@@ -55,7 +57,8 @@ the host ports changes.
    (`openssl s_client -starttls smtp -connect 127.0.0.1:12525`).
 3. Cut over: stop Stalwart (`docker compose stop` in its folder), then in
    `.env` set `PUBLISH_SMTP=25`, `PUBLISH_SUBMISSION=587`,
-   `PUBLISH_SUBMISSIONS=465`, `PUBLISH_IMAP=143`, `PUBLISH_IMAPS=993` and
+   `PUBLISH_SUBMISSIONS=465`, `PUBLISH_IMAP=143`, `PUBLISH_IMAPS=993`
+   (with POP3 also `PUBLISH_POP3=110`, `PUBLISH_POP3S=995`) and
    `MAIL_HTTP_HOST=mail.bira.pizza` (after removing Stalwart's Traefik router
    for that host), and `docker compose up -d`.
 4. Check that the logs show the real client IP for both an IPv4 and an IPv6

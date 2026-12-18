@@ -136,7 +136,7 @@ export interface DomainCheck {
  */
 export function clientRecords(
   domain: string,
-  o: { clientHost: string; apiHost?: string; tlsRptRua?: string },
+  o: { clientHost: string; apiHost?: string; tlsRptRua?: string; pop3?: boolean },
 ) {
   const srv = (service: string, port: number, target = o.clientHost) => ({
     type: 'SRV',
@@ -149,6 +149,7 @@ export function clientRecords(
     srv('_submission', 587),
     srv('_imaps', 993),
     srv('_imap', 143),
+    ...(o.pop3 ? [srv('_pop3s', 995)] : []),
     ...(o.apiHost ? [srv('_autodiscover', 443, o.apiHost)] : []),
     ...(o.tlsRptRua
       ? [
@@ -179,6 +180,8 @@ export class DomainService {
       apiHost?: string
       /** `rua` of the TLS-RPT record. */
       tlsRptRua?: string
+      /** POP3 is on: list its SRV record. */
+      pop3?: boolean
     },
   ) {}
 
@@ -251,6 +254,7 @@ export class DomainService {
         clientHost: this.opts.clientHost ?? this.opts.mxHost,
         apiHost: this.opts.apiHost,
         tlsRptRua: this.opts.tlsRptRua,
+        pop3: this.opts.pop3,
       }),
     ]
   }

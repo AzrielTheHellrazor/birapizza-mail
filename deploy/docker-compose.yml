@@ -22,7 +22,8 @@ services:
       # PEM files of the mail host name from the certs service (read-only).
       - biramail-certs:/var/lib/biramail-certs:ro
     # Each listener is enabled in app.env (SMTP_INBOUND_PORT=2525, SUBMISSION_PORT=2587,
-    # SUBMISSIONS_PORT=2465, IMAP_PORT=2143, IMAPS_PORT=2993); the app is not root, so it
+    # SUBMISSIONS_PORT=2465, IMAP_PORT=2143, IMAPS_PORT=2993, POP3_PORT=2110,
+    # POP3S_PORT=2995); the app is not root, so it
     # listens on high ports and the host maps the standard ones onto them.
     ports:
       - "${PUBLISH_SMTP:-127.0.0.1:12525}:2525"
@@ -30,6 +31,8 @@ services:
       - "${PUBLISH_SUBMISSIONS:-127.0.0.1:12465}:2465"
       - "${PUBLISH_IMAP:-127.0.0.1:12143}:2143"
       - "${PUBLISH_IMAPS:-127.0.0.1:12993}:2993"
+      - "${PUBLISH_POP3:-127.0.0.1:12110}:2110"
+      - "${PUBLISH_POP3S:-127.0.0.1:12995}:2995"
     depends_on:
       db:
         condition: service_healthy

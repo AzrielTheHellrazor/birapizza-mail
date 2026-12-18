@@ -126,6 +126,10 @@ const ConfigSchema = z.object({
   IMAP_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   /** IMAP with implicit TLS (993 in production). 0 disables it. Needs SMTP_TLS_*. */
   IMAPS_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  /** POP3 with STLS (110 in production). 0 disables it. Needs SMTP_TLS_*. */
+  POP3_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  /** POP3 with implicit TLS (995 in production). 0 disables it. Needs SMTP_TLS_*. */
+  POP3S_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   /**
    * Host name mail clients connect to (IMAP, POP3, submission), announced by autoconfig,
    * autodiscover and .mobileconfig. Default: SMTP_HOSTNAME, else MAIL_BASE_DOMAIN.
@@ -167,6 +171,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if ((cfg.IMAP_PORT > 0 || cfg.IMAPS_PORT > 0) && !cfg.SMTP_TLS_KEY_FILE) {
     throw new Error(
       'Invalid configuration:\n  IMAP_PORT/IMAPS_PORT need SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE (passwords only over TLS)',
+    )
+  }
+  if ((cfg.POP3_PORT > 0 || cfg.POP3S_PORT > 0) && !cfg.SMTP_TLS_KEY_FILE) {
+    throw new Error(
+      'Invalid configuration:\n  POP3_PORT/POP3S_PORT need SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE (passwords only over TLS)',
     )
   }
   if (Boolean(cfg.NTFY_URL) !== Boolean(cfg.NTFY_TOPIC)) {

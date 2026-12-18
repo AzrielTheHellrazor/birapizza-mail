@@ -25,6 +25,7 @@ import { dnsMxResolver } from './outbound/mx.js'
 import { OutboundQueue } from './outbound/queue.js'
 import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
 import { DeliveryWorker } from './outbound/worker.js'
+import { createPop3Server } from './pop3/server.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { MessageStore } from './services/messages.js'
@@ -196,6 +197,35 @@ const imapServers = (
     return server
   })
 
+// POP3 for old clients and devices (110 STLS, 995 implicit TLS). Reads the inbox only.
+const pop3Servers = (
+  [
+    [config.POP3_PORT, false],
+    [config.POP3S_PORT, true],
+  ] as const
+)
+  .filter(([port]) => port > 0)
+  .map(([port, secure]) => {
+    const server = createPop3Server({
+      hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      store: imapStore,
+      authenticator: submissionAuth,
+      logger,
+      tls: submissionTls,
+      secure,
+      ipLimits: {
+        maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
+        connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
+      },
+    })
+    if (server instanceof TlsServer) {
+      tlsFiles?.onChange((m) => server.setSecureContext({ key: m.key, cert: m.cert }))
+    }
+    server.on('error', (err) => logger.error('pop3 server error', { error: String(err) }))
+    server.listen(port, () => logger.info('pop3 listening', { port, secure }))
+    return server
+  })
+
 const worker = config.OUTBOUND_ENABLED
   ? new DeliveryWorker({
       db,
@@ -271,6 +301,7 @@ const shutdown = (signal: string) => {
   smtp?.close(() => {})
   for (const s of submissionServers) s.close(() => {})
   for (const s of imapServers) s.close(() => {})
+  for (const s of pop3Servers) s.close(() => {})
   void worker?.stop()
   guard.stop()
   blocklists?.stop()

@@ -65,6 +65,8 @@ export interface AppDeps {
         | 'MAIL_CLIENT_HOST'
         | 'MTA_STS_MODE'
         | 'MTA_STS_MAX_AGE'
+        | 'POP3_PORT'
+        | 'POP3S_PORT'
       >
     >
   logger: Logger
@@ -140,6 +142,7 @@ export function createApp({
     clientHost: config.MAIL_CLIENT_HOST,
     apiHost: new URL(publicApiUrl).hostname,
     tlsRptRua: tlsRptRua(config.MAIL_BASE_DOMAIN, publicApiUrl),
+    pop3: (config.POP3_PORT ?? 0) > 0 || (config.POP3S_PORT ?? 0) > 0,
   })
   const webhookService = new WebhookService(db)
   const baseAddresses = new BaseAddressService(db)
@@ -289,7 +292,10 @@ export function createApp({
     clientConfigRoutes({
       db,
       logger,
-      servers: { host: config.MAIL_CLIENT_HOST ?? mailHost },
+      servers: {
+        host: config.MAIL_CLIENT_HOST ?? mailHost,
+        pop3: (config.POP3_PORT ?? 0) > 0 || (config.POP3S_PORT ?? 0) > 0,
+      },
       sts: {
         mode: config.MTA_STS_MODE ?? 'testing',
         mx: [mailHost],
