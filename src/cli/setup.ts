@@ -125,7 +125,7 @@ export async function runSetup(o: SetupOptions, out: Out): Promise<SetupResult> 
 
   const dnsInput = { domain: r.domain, mailHost: r.mailHost, apiHost: r.apiHost, ips: r.publicIps }
   return {
-    dir: o.dir,
+    dir: process.env.BIRAMAIL_HOST_DIR ?? o.dir,
     answers: r,
     files: written,
     dns: installRecords(dnsInput),
