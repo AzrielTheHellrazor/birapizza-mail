@@ -9,6 +9,7 @@ import {
   type GuestSessions,
 } from '../admin/session.js'
 import type { App, OAuthClient, Pass } from '../db/schema.js'
+import { language, t } from '../i18n/index.js'
 import { brandName } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
 import type { AppService } from '../services/apps.js'
@@ -84,7 +85,7 @@ export function oauthRoutes(deps: { oauth: OAuthService; urls: Urls; logger: Log
         const target = `/console/oauth?${new URL(c.req.url).search.slice(1)}`
         const href = escapeHtml(target)
         return c.body(
-          `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${href}"><title>${escapeHtml(brandName())}</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>${escapeHtml(brandName())}</h1><p><a href="${href}">Devam et</a></p></div></body></html>`,
+          `<!doctype html><html lang="${language()}"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${href}"><title>${escapeHtml(brandName())}</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>${escapeHtml(brandName())}</h1><p><a href="${href}">${t('Continue')}</a></p></div></body></html>`,
           200,
           { ...SECURITY_HEADERS, 'content-type': 'text/html; charset=utf-8' },
         )
@@ -261,7 +262,7 @@ export function consoleOAuthRoutes(deps: {
       )
     }
     return c.body(
-      `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(brandName())} · bağlantı izni</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>${escapeHtml(brandName())}</h1>${body}</div></body></html>`,
+      `<!doctype html><html lang="${language()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(brandName())} · ${t('connection request')}</title><link rel="stylesheet" href="/console/app.css"></head><body class="login"><div class="login-col"><h1>${escapeHtml(brandName())}</h1>${body}</div></body></html>`,
       status,
       headers,
     )
@@ -274,11 +275,11 @@ export function consoleOAuthRoutes(deps: {
     c: Context,
     p: AuthorizeParams,
   ): Promise<{ client: OAuthClient; error?: string } | Response> => {
-    if (!p.client_id) return errorPage(c, 'client_id eksik.')
+    if (!p.client_id) return errorPage(c, t('client_id is missing.'))
     const client = await deps.oauth.client(p.client_id)
-    if (!client) return errorPage(c, 'Bu istemci tanınmıyor.')
+    if (!client) return errorPage(c, t('Unknown client.'))
     if (!p.redirect_uri || !redirectMatches(client.redirectUris, p.redirect_uri)) {
-      return errorPage(c, 'Yönlendirme adresi bu istemciye kayıtlı değil.')
+      return errorPage(c, t('This redirect URL is not registered for the client.'))
     }
     if (p.response_type !== 'code') return { client, error: 'unsupported_response_type' }
     if (p.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(p.code_challenge)) {
@@ -303,13 +304,18 @@ export function consoleOAuthRoutes(deps: {
         v.client.name ?? new URL(isCimdClientId(v.client.id) ? v.client.id : p.redirect_uri).host
       const redirect = new URL(p.redirect_uri)
       const loopback = redirect.protocol === 'http:'
-      const intro = `<p><strong>${escapeHtml(clientName)}</strong> ${escapeHtml(brandName())} MCP sunucusuna bağlanmak istiyor.</p><p class="muted">İzin verirsen <span class="mono">${escapeHtml(redirect.host)}</span> adresine yönlendirileceksin.${loopback ? ' Bu, bilgisayarındaki bir uygulama (ör. Claude Code). Bağlantıyı sen başlatmadıysan izin verme.' : ''}</p>`
+      const intro = `<p>${t('{client} wants to connect to the {brand} MCP server.')
+        .replace('{client}', `<strong>${escapeHtml(clientName)}</strong>`)
+        .replace(
+          '{brand}',
+          escapeHtml(brandName()),
+        )}</p><p class="muted">${t('If you allow it, you are sent to {host}.').replace('{host}', `<span class="mono">${escapeHtml(redirect.host)}</span>`)}${loopback ? ` ${t('This is an app on your computer (e.g. Claude Code). Do not allow it if you did not start the connection.')}` : ''}</p>`
 
       const user = await who(c)
       if (!user) {
         return page(
           c,
-          `<div class="card login-card">${intro}<p>Devam etmek için önce giriş yap. E-posta bağlantısıyla giriş yaparsan, girişten sonra bu sayfayı yenile.</p><p><a class="button" href="/console/login?next=${encodeURIComponent(self)}">Giriş yap</a></p></div>`,
+          `<div class="card login-card">${intro}<p>${t('Sign in first to continue. If you sign in with an email link, reload this page afterwards.')}</p><p><a class="button" href="/console/login?next=${encodeURIComponent(self)}">${t('Sign in')}</a></p></div>`,
         )
       }
 
@@ -317,22 +323,23 @@ export function consoleOAuthRoutes(deps: {
         user.role === 'admin' ? await deps.apps.list() : await deps.passes.appsOf(user.pass.id)
       const all =
         user.role === 'admin'
-          ? 'Yönetici: tüm uygulamalar ve ayarlar'
-          : 'Tüm uygulamalarım (davetimin izin verdikleri)'
+          ? t('Administrator: all apps and settings')
+          : t('All my apps (those my invite allows)')
       const options = [
         `<option value="">${escapeHtml(all)}</option>`,
         ...apps.map(
           (a) =>
-            `<option value="${escapeHtml(a.id)}">Yalnız bu uygulama: ${escapeHtml(a.name)} (${escapeHtml(a.slug)})</option>`,
+            `<option value="${escapeHtml(a.id)}">${t('Only this app:')} ${escapeHtml(a.name)} (${escapeHtml(a.slug)})</option>`,
         ),
       ].join('')
       const hidden = PARAM_KEYS.map(
         (k) => `<input type="hidden" name="${k}" value="${escapeHtml(p[k])}">`,
       ).join('')
-      const as = user.role === 'admin' ? 'yönetici' : escapeHtml(user.pass.email ?? 'misafir')
+      const as =
+        user.role === 'admin' ? t('administrator') : escapeHtml(user.pass.email ?? t('guest'))
       return page(
         c,
-        `<form method="post" action="/console/oauth" class="card login-card">${intro}<p class="muted">Giriş: ${as}</p>${hidden}<label>Erişim<select name="app">${options}</select></label><div class="row"><button type="submit" name="decision" value="allow">İzin ver</button> <button type="submit" name="decision" value="deny" class="link">Reddet</button></div></form>`,
+        `<form method="post" action="/console/oauth" class="card login-card">${intro}<p class="muted">${t('Signed in as:')} ${as}</p>${hidden}<label>${t('Access')}<select name="app">${options}</select></label><div class="row"><button type="submit" name="decision" value="allow">${t('Allow')}</button> <button type="submit" name="decision" value="deny" class="link">${t('Deny')}</button></div></form>`,
         200,
         redirect.origin,
       )
@@ -345,7 +352,7 @@ export function consoleOAuthRoutes(deps: {
       if (v.error)
         return c.redirect(redirectWith(p.redirect_uri, { error: v.error, state: p.state }))
       const user = await who(c)
-      if (!user) return errorPage(c, 'Oturum bulunamadı. Bağlantıyı istemciden yeniden başlat.')
+      if (!user) return errorPage(c, t('No session. Start the connection again from the client.'))
       if (form.decision !== 'allow') {
         return c.redirect(redirectWith(p.redirect_uri, { error: 'access_denied', state: p.state }))
       }
@@ -355,7 +362,7 @@ export function consoleOAuthRoutes(deps: {
           user.role === 'admin'
             ? (await deps.apps.list()).some((a) => a.id === appId)
             : (await deps.passes.appsOf(user.pass.id)).some((a) => a.id === appId)
-        if (!allowed) return errorPage(c, 'Bu uygulamaya erişimin yok.')
+        if (!allowed) return errorPage(c, t('You have no access to this app.'))
       }
       const code = await deps.oauth.createCode({
         client: v.client,

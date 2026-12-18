@@ -88,7 +88,7 @@ describe('developer passes', () => {
 
     const again = await form('/console/login/pass', { code, email: 'ali@example.org' })
     expect(again.status).toBe(401)
-    expect(await again.text()).toContain('zaten kullanıldı')
+    expect(await again.text()).toContain('already used')
   })
 
   it('gives guests no admin access', async () => {

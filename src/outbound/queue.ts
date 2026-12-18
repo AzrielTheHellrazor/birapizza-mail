@@ -9,6 +9,7 @@ import {
   outboundRecipients,
   suppressions,
 } from '../db/schema.js'
+import { tf } from '../i18n/index.js'
 import { ApiError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import { assertOwnAddress } from '../services/domains.js'
@@ -112,8 +113,12 @@ export class OutboundQueue {
       symbols,
     })
     void s.alerter?.send({
-      title: `Spam gönderimi engellendi: ${app.slug}`,
-      message: `${mailFrom} adresinden giden mail ${result.score.toFixed(1)} puan aldı ve gönderilmedi (${symbols.join(', ')}).`,
+      title: tf('Spam blocked: {slug}', { slug: app.slug }),
+      message: tf('Mail from {from} scored {score} and was not sent ({symbols}).', {
+        from: mailFrom,
+        score: result.score.toFixed(1),
+        symbols: symbols.join(', '),
+      }),
       priority: 'high',
       tags: ['no_entry_sign'],
       key: `outbound-spam:${app.id}`,

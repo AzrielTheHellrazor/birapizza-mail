@@ -10,6 +10,8 @@ const ConfigSchema = z.object({
       /^[a-z0-9.-]+\.[a-z]{2,}$/,
       'MAIL_BASE_DOMAIN must be a lowercase domain, e.g. example.com',
     ),
+  /** Language of the panel, pages and built-in email templates (when a request names none). */
+  DEFAULT_LANGUAGE: z.enum(['en', 'tr']).default('en'),
   /** Product name shown in protocol greetings, pages and snippets. Default: biramail. */
   BRAND_NAME: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).max(40).optional()),
   /**

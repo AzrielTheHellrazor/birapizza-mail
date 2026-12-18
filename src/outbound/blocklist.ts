@@ -1,6 +1,7 @@
 import { promises as dns } from 'node:dns'
 import { isIPv4, isIPv6 } from 'node:net'
 import type { Alerter } from '../alerts/alerter.js'
+import { tf } from '../i18n/index.js'
 import type { Logger } from '../lib/logger.js'
 
 /** DNS blocklists that list sending IPs. `v6` marks lists that also take IPv6 queries. */
@@ -118,8 +119,11 @@ export class BlocklistMonitor {
           failed++
           this.logger.error('blocklist refused the query', { list, target, codes: errors })
           await this.alerter.send({
-            title: `${list} sorgusu reddedildi`,
-            message: `${list} ${target} için hata kodu döndü (${errors.join(', ')}). DQS anahtarını kontrol et.`,
+            title: tf('{list} refused the query', { list }),
+            message: tf(
+              '{list} returned an error code for {target} ({codes}). Check the DQS key.',
+              { list, target, codes: errors.join(', ') },
+            ),
             priority: 'default',
             key: `dnsbl-error:${list}`,
             repeatMs: 24 * 3600_000,
@@ -132,8 +136,11 @@ export class BlocklistMonitor {
     for (const h of hits) {
       this.logger.error('listed on blocklist', { ...h })
       await this.alerter.send({
-        title: `Karalistede: ${h.target}`,
-        message: `${h.target} ${h.list} listesinde (${h.codes.join(', ')}). Teslimat etkilenebilir; sebebi bul ve delist başvurusu yap.`,
+        title: tf('Blocklisted: {target}', { target: h.target }),
+        message: tf(
+          '{target} is on {list} ({codes}). Delivery may suffer; find the cause and request delisting.',
+          { target: h.target, list: h.list, codes: h.codes.join(', ') },
+        ),
         priority: 'urgent',
         tags: ['rotating_light'],
         key: `dnsbl:${h.list}:${h.target}`,

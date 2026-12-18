@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
 import type { Alerter } from '../alerts/alerter.js'
 import type { Db } from '../db/client.js'
 import { apps, emailEvents, outboundMessages, outboundRecipients } from '../db/schema.js'
+import { tf } from '../i18n/index.js'
 import type { Logger } from '../lib/logger.js'
 import { isBlockReply } from './throttle.js'
 
@@ -135,8 +136,11 @@ export class ReputationGuard {
     if (!app) return
     this.logger.warn('app sending paused', { app_id: appId, reason })
     await this.alerter.send({
-      title: `Gönderim durduruldu: ${app.slug}`,
-      message: `${app.name} (${app.mailDomain}) otomatik durduruldu: ${reason}. Kuyruk bekliyor; kontrol edip POST /admin/apps/${app.id}/resume ile aç.`,
+      title: tf('Sending paused: {slug}', { slug: app.slug }),
+      message: tf(
+        '{name} ({domain}) was paused automatically: {reason}. The queue waits; check it and resume with POST /admin/apps/{id}/resume.',
+        { name: app.name, domain: app.mailDomain, reason, id: app.id },
+      ),
       priority: 'urgent',
       tags: ['rotating_light'],
     })
@@ -165,7 +169,9 @@ export class ReputationGuard {
       // Hourly average of the week before this hour; a brand-new sender counts as 1/hour.
       const usual = Math.max(1, (Number(r.week) - lastHour) / (7 * 24 - 1))
       if (lastHour < this.o.spikeMin || lastHour < usual * this.o.spikeFactor) continue
-      const who = r.accountId ? `${r.slug} hesabı ${r.accountId}` : r.slug
+      const who = r.accountId
+        ? tf('{slug} account {account}', { slug: r.slug, account: r.accountId })
+        : r.slug
       this.logger.warn('outbound volume spike', {
         app_id: r.appId,
         account_id: r.accountId,
@@ -173,8 +179,11 @@ export class ReputationGuard {
         usual_per_hour: Math.round(usual),
       })
       await this.alerter.send({
-        title: `Ani gönderim artışı: ${r.slug}`,
-        message: `${who} son 1 saatte ${lastHour} alıcıya gönderdi (normali saatte ~${Math.round(usual)}). Ele geçirilmiş hesap veya anahtar olabilir; gönderim durmadı.`,
+        title: tf('Sudden sending spike: {slug}', { slug: r.slug }),
+        message: tf(
+          '{who} sent to {count} recipients in the last hour (usually ~{usual} an hour). It may be a stolen account or key; sending was not stopped.',
+          { who, count: lastHour, usual: Math.round(usual) },
+        ),
         priority: 'high',
         tags: ['warning'],
         key: `spike:${r.appId}:${r.accountId ?? '-'}`,

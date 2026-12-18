@@ -11,6 +11,7 @@ import {
   outboundRecipients,
   suppressions,
 } from '../db/schema.js'
+import { tf } from '../i18n/index.js'
 import type { Logger } from '../lib/logger.js'
 import { mxMatches } from '../protocols/mta-sts.js'
 import type { MessageStore } from '../services/messages.js'
@@ -276,12 +277,18 @@ export class DeliveryWorker {
           })
           const who = provider === 'other' ? first.domain : provider
           void this.o.alerter?.send({
-            title: `IP engellendi: ${who}`,
-            message: `${h.host} itibar nedeniyle reddetti: ${response}.${
-              this.o.throttle
-                ? ` ${who} için gönderim ${Math.round(this.o.throttle.o.maxPauseMs / 3600_000)} saat bekletiliyor.`
-                : ''
-            }`,
+            title: tf('IP blocked: {who}', { who }),
+            message:
+              tf('{host} refused for reputation: {response}.', {
+                host: h.host,
+                response: response ?? '',
+              }) +
+              (this.o.throttle
+                ? ` ${tf('Sending to {who} waits {hours} hours.', {
+                    who,
+                    hours: Math.round(this.o.throttle.o.maxPauseMs / 3600_000),
+                  })}`
+                : ''),
             priority: 'urgent',
             tags: ['no_entry'],
             key: `block:${who}`,

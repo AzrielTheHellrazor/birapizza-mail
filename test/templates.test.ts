@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { simpleParser } from 'mailparser'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { outboundMessages } from '../src/db/schema.js'
+import { setLanguage } from '../src/i18n/index.js'
 import { render, TEMPLATE_NAMES } from '../src/templates/index.js'
 import { setupTestApp } from './helpers.js'
 
@@ -35,10 +36,25 @@ describe('template rendering', () => {
         expect(r.text).toContain('-- Shop')
       }
     }
+    // English unless the request or DEFAULT_LANGUAGE says otherwise.
     const code = render('verification_code', vars.verification_code, { appName: 'Shop' })
-    expect(code.subject).toBe('Shop doğrulama kodun: 482913')
+    expect(code.subject).toBe('Your Shop verification code: 482913')
     expect(code.text).toContain('482913')
-    expect(code.text).toContain('10 dakika geçerli')
+    expect(code.text).toContain('valid for 10 minutes')
+    const tr = render('verification_code', vars.verification_code, {
+      appName: 'Shop',
+      language: 'tr',
+    })
+    expect(tr.subject).toBe('Shop doğrulama kodun: 482913')
+    expect(tr.text).toContain('10 dakika geçerli')
+    setLanguage('tr')
+    try {
+      expect(render('verification_code', vars.verification_code, { appName: 'Shop' }).subject).toBe(
+        'Shop doğrulama kodun: 482913',
+      )
+    } finally {
+      setLanguage('en')
+    }
   })
 
   it('escapes variables in HTML', () => {
@@ -106,7 +122,7 @@ describe('template API', () => {
     })
     expect(res.status).toBe(200)
     const m = await mail((await res.json()).id)
-    expect(m.subject).toMatch(/şifre sıfırlama$/)
+    expect(m.subject).toMatch(/reset your password$/)
     expect(m.html).toContain('href="https://shop.example/r?t=9"')
     expect(m.text).toContain('https://shop.example/r?t=9')
 
@@ -163,7 +179,7 @@ describe('invite emails', () => {
     expect(res.status).toBe(201)
     const body = await res.json()
     const m = await mail(body.email_id)
-    expect(m.subject).toBe("Batu seni shop'e davet etti")
+    expect(m.subject).toBe('Batu invited you to shop')
     expect(m.text).toContain(body.code)
     expect(m.html).toContain('href="https://shop.example/kayit"')
   })

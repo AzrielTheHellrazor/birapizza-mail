@@ -8,6 +8,7 @@ import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
+import { setLanguage } from './i18n/index.js'
 import { createImapServer } from './imap/server.js'
 import { ImapStore } from './imap/store.js'
 import { AccountAuthenticator } from './jmap/auth.js'
@@ -49,6 +50,7 @@ const blobs = new FsBlobStore(config.BLOB_DIR)
 await runMigrations(db)
 setBaseDomain(config.MAIL_BASE_DOMAIN)
 setBrandName(config.BRAND_NAME)
+setLanguage(config.DEFAULT_LANGUAGE)
 
 const logSink = config.LOG_STORE
   ? new LogSink(db, { retentionDays: config.LOG_RETENTION_DAYS, fallback: stdoutLogger })

@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js'
 import { brandName, DOCS_URL, PRODUCT, SDK_CLASS, SDK_PACKAGE } from '../lib/brand.js'
 
 /**
@@ -25,8 +26,8 @@ export function integrationGuide(input: {
   const body = {
     from: input.from,
     to: 'you@example.com',
-    subject: 'Merhaba',
-    html: `<p>${brandName()} çalışıyor.</p>`,
+    subject: t('Hello'),
+    html: `<p>${t('{brand} works.').replace('{brand}', brandName())}</p>`,
   }
   const typescript = [
     `import { ${SDK_CLASS} } from '${SDK_PACKAGE}'`,
