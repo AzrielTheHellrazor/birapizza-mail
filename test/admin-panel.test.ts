@@ -33,6 +33,9 @@ describe('admin panel', () => {
   })
 
   it('redirects to login without a session and serves the login page with a CSP', async () => {
+    const root = await t.app.request('/')
+    expect(root.status).toBe(302)
+    expect(root.headers.get('location')).toBe('/console')
     const old = await t.app.request('/admin/ui')
     expect(old.status).toBe(301)
     expect(old.headers.get('location')).toBe('/console')
