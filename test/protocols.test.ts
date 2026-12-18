@@ -5,6 +5,7 @@ import type { SMTPServer } from 'smtp-server'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Logger } from '../src/lib/logger.js'
 import { MtaStsResolver } from '../src/outbound/mta-sts.js'
+import { outlookAutodiscover, thunderbirdConfig } from '../src/protocols/client-config.js'
 import {
   mxMatches,
   parsePolicy,
@@ -215,6 +216,18 @@ describe('MTA-STS and TLS reports', () => {
     } finally {
       await new Promise<void>((resolve) => smtp.close(() => resolve()))
     }
+  })
+})
+
+describe('client config documents', () => {
+  it('lists POP3 only when it is on', () => {
+    expect(thunderbirdConfig('x.test', { host: 'mail.x.test' })).not.toContain('pop3')
+    const xml = thunderbirdConfig('x.test', { host: 'mail.x.test', pop3: true })
+    expect(xml).toContain('<incomingServer type="pop3">')
+    expect(xml).toContain('<port>995</port>')
+    expect(outlookAutodiscover('a@x.test', { host: 'mail.x.test', pop3: true })).toContain(
+      '<Type>POP3</Type>',
+    )
   })
 })
 
