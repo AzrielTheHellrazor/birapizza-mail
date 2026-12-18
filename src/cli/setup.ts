@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { installRecords, ptrRecords } from './dns.js'
@@ -20,6 +20,7 @@ export const TEMPLATE_FILES = [
   'docker-compose.yml',
   'compose.caddy.yml',
   'compose.traefik.yml',
+  'compose.none.yml',
   'Caddyfile',
 ]
 
@@ -30,18 +31,46 @@ export interface SetupOptions {
   interactive: boolean
   /** Folder with TEMPLATE_FILES (in the image: /app/install). */
   templatesDir?: string
-  /** Replace compose files that already exist in the install folder. */
-  overwriteTemplates?: boolean
+  /** Leave compose files that already exist in the install folder as they are. */
+  keepTemplates?: boolean
 }
 
 export interface SetupResult {
   dir: string
   answers: ResolvedAnswers
-  files: { path: string; status: 'written' | 'kept' | 'missing-template' }[]
+  files: TemplateStatus[]
   dns: ReturnType<typeof installRecords>
   ptr: ReturnType<typeof ptrRecords>
   panel_url: string
   next_steps: string[]
+}
+
+export interface TemplateStatus {
+  path: string
+  status: 'written' | 'updated' | 'unchanged' | 'kept' | 'missing-template'
+}
+
+/**
+ * Copies the compose files and proxy configs of this version into the install folder. A file
+ * that differs is saved as `<name>.bak` first; own changes belong in compose.override.yml,
+ * which setup adds to COMPOSE_FILE when it exists.
+ */
+export function copyTemplates(dir: string, templatesDir?: string, keep = false): TemplateStatus[] {
+  return TEMPLATE_FILES.map((name): TemplateStatus => {
+    const target = join(dir, name)
+    const source = templatesDir ? join(templatesDir, name) : undefined
+    const had = existsSync(target)
+    if (had && keep) return { path: name, status: 'kept' }
+    if (!source || !existsSync(source)) return { path: name, status: 'missing-template' }
+    const next = readFileSync(source)
+    if (had) {
+      const current = readFileSync(target)
+      if (current.equals(next)) return { path: name, status: 'unchanged' }
+      writeFileSync(`${target}.bak`, current)
+    }
+    writeFileSync(target, next)
+    return { path: name, status: had ? 'updated' : 'written' }
+  })
 }
 
 /** Asks for whatever is missing, writes the install folder and returns what to do next. */
@@ -75,7 +104,12 @@ export async function runSetup(o: SetupOptions, out: Out): Promise<SetupResult> 
   const r = resolveAnswers(answers)
 
   mkdirSync(o.dir, { recursive: true })
-  const files = buildInstallFiles(r, { compose: existingCompose, app: existingApp, db: existingDb })
+  const files = buildInstallFiles(r, {
+    compose: existingCompose,
+    app: existingApp,
+    db: existingDb,
+    hasOverride: existsSync(join(o.dir, 'compose.override.yml')),
+  })
   const written: SetupResult['files'] = []
   writeSecretFile(join(o.dir, '.env'), files.compose)
   writeSecretFile(join(o.dir, 'app.env'), files.app)
@@ -85,18 +119,7 @@ export async function runSetup(o: SetupOptions, out: Out): Promise<SetupResult> 
     { path: 'app.env', status: 'written' },
     { path: 'db.env', status: 'written' },
   )
-  for (const name of TEMPLATE_FILES) {
-    const target = join(o.dir, name)
-    const source = o.templatesDir ? join(o.templatesDir, name) : undefined
-    if (existsSync(target) && !o.overwriteTemplates) {
-      written.push({ path: name, status: 'kept' })
-    } else if (source && existsSync(source)) {
-      copyFileSync(source, target)
-      written.push({ path: name, status: 'written' })
-    } else {
-      written.push({ path: name, status: 'missing-template' })
-    }
-  }
+  written.push(...copyTemplates(o.dir, o.templatesDir, o.keepTemplates))
   if (!existsSync(join(o.dir, '.gitignore')))
     writeFileSync(join(o.dir, '.gitignore'), '*.env\n.env\nbackups/\n')
 

@@ -1,0 +1,12 @@
+# Caddy for biramail (proxy=caddy). Host names come from .env through compose.caddy.yml.
+{
+	email {$ACME_EMAIL}
+}
+
+# API, panel (/console), JMAP and MCP. The mail host is listed so Caddy keeps its certificate
+# fresh for the mail ports; autoconfig/autodiscover help mail clients find the servers and
+# mta-sts serves the MTA-STS policy.
+{$API_HOST}, {$MAIL_HOST}, autoconfig.{$MAIL_DOMAIN}, autodiscover.{$MAIL_DOMAIN}, mta-sts.{$MAIL_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}
