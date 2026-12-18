@@ -1,11 +1,12 @@
 import { Hono } from 'hono'
 import type { Db } from '../db/client.js'
 import { suppressions } from '../db/schema.js'
+import { language, t } from '../i18n/index.js'
 import type { Logger } from '../lib/logger.js'
 import type { UnsubscribeTokens } from '../unsubscribe/token.js'
 
 const page = (body: string) =>
-  `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Abonelik</title><body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;line-height:1.5">${body}</body></html>`
+  `<!doctype html><html lang="${language()}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t('Unsubscribe')}</title><body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;line-height:1.5">${body}</body></html>`
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
@@ -18,17 +19,17 @@ export function unsubscribeRoutes(db: Db, tokens: UnsubscribeTokens, logger: Log
   return new Hono()
     .get('/:token', (c) => {
       const target = tokens.verify(c.req.param('token'))
-      if (!target) return c.html(page('<p>Bu bağlantı geçersiz.</p>'), 404)
+      if (!target) return c.html(page(`<p>${t('This link is invalid.')}</p>`), 404)
       return c.html(
         page(
-          `<p><b>${escapeHtml(target.address)}</b> adresine bu göndericiden artık mail gelmesin mi?</p>` +
-            `<form method="post"><button type="submit" style="font-size:1rem;padding:.5rem 1rem">Abonelikten çık / Unsubscribe</button></form>`,
+          `<p>${t('Stop mail from this sender to {address}?').replace('{address}', `<b>${escapeHtml(target.address)}</b>`)}</p>` +
+            `<form method="post"><button type="submit" style="font-size:1rem;padding:.5rem 1rem">${t('Unsubscribe')}</button></form>`,
         ),
       )
     })
     .post('/:token', async (c) => {
       const target = tokens.verify(c.req.param('token'))
-      if (!target) return c.html(page('<p>Bu bağlantı geçersiz.</p>'), 404)
+      if (!target) return c.html(page(`<p>${t('This link is invalid.')}</p>`), 404)
       await db
         .insert(suppressions)
         .values({
@@ -39,6 +40,10 @@ export function unsubscribeRoutes(db: Db, tokens: UnsubscribeTokens, logger: Log
         })
         .onConflictDoNothing()
       logger.info('unsubscribed', { app_id: target.appId })
-      return c.html(page('<p>Abonelikten çıktınız. Bu göndericiden artık mail almayacaksınız.</p>'))
+      return c.html(
+        page(
+          `<p>${t('You are unsubscribed. You will not get mail from this sender any more.')}</p>`,
+        ),
+      )
     })
 }

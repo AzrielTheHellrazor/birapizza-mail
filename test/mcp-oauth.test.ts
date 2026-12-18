@@ -85,7 +85,7 @@ async function authorize(opts: {
   })
   expect(page.status).toBe(200)
   const html = await page.text()
-  expect(html).toContain('İzin ver')
+  expect(html).toContain('Allow')
   const res = await form(
     '/console/oauth',
     { ...params, decision: 'allow', app: opts.app ?? '' },

@@ -30,7 +30,7 @@ const CreateBody = z
     redirect_url: redirectUrl,
     /** Sender, an address of the app's domain. Default `no-reply@<domain>`. */
     from: z.string().min(3).max(320).optional(),
-    language: z.enum(['tr', 'en']).default('tr'),
+    language: z.enum(['tr', 'en']).optional(),
     expires_in_minutes: z.number().int().min(1).max(MAX_TTL_MIN).optional(),
     metadata: z
       .record(z.string(), z.unknown())

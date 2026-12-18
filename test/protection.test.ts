@@ -138,7 +138,7 @@ describe('reputation guard', () => {
     await s.send(Array.from({ length: 50 }, (_, i) => `v${i}@example.org`))
     const alerts = new Alerts()
     await new ReputationGuard(t.db, alerts, silentLogger).check()
-    expect(alerts.sent.map((a) => a.title)).toEqual(['Ani gönderim artışı: shop'])
+    expect(alerts.sent.map((a) => a.title)).toEqual(['Sudden sending spike: shop'])
     expect((await loadApp(s.app.id)).sendingPausedAt).toBeNull()
   })
 
@@ -220,8 +220,8 @@ describe('blocklist monitor', () => {
     const hits = await monitor.check()
     expect(hits).toEqual([{ list: 'SpamCop', target: '178.105.247.37', codes: ['127.0.0.2'] }])
     expect(alerts.sent.map((a) => a.title).sort()).toEqual([
-      'Karalistede: 178.105.247.37',
-      'Spamhaus ZEN sorgusu reddedildi',
+      'Blocklisted: 178.105.247.37',
+      'Spamhaus ZEN refused the query',
     ])
   })
 

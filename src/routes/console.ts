@@ -10,6 +10,7 @@ import {
   type GuestSessions,
   SESSION_TTL_SECONDS,
 } from '../admin/session.js'
+import { t } from '../i18n/index.js'
 import { safeEqual } from '../lib/crypto.js'
 import { ApiError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
@@ -81,7 +82,7 @@ export function consoleRoutes(deps: {
   const locked = (c: Context) => {
     const f = failures.get(clientIp(c))
     if (f && f.until > Date.now() && f.n >= FAILS_PER_WINDOW) {
-      return loginPage(c, { error: 'Çok fazla hatalı deneme. 15 dakika sonra tekrar dene.' }, 429)
+      return loginPage(c, { error: t('Too many failed attempts. Try again in 15 minutes.') }, 429)
     }
     return null
   }
@@ -134,7 +135,7 @@ export function consoleRoutes(deps: {
       if (!token || !safeEqual(token, adminToken)) {
         fail(c)
         logger.warn('admin login failed', { remote_ip: clientIp(c) })
-        return loginPage(c, { error: 'Token hatalı.' }, 401, next)
+        return loginPage(c, { error: t('Wrong token.') }, 401, next)
       }
       failures.delete(clientIp(c))
       // Path `/`: the page lives under /console, its API under /admin.
@@ -161,17 +162,17 @@ export function consoleRoutes(deps: {
         if (err.code === 'invalid_pass') fail(c)
         const error =
           err.code === 'invalid_pass'
-            ? 'Davet kodu geçersiz.'
+            ? t('Invalid invite code.')
             : err.code === 'pass_bound'
-              ? 'Bu davet kodu zaten kullanıldı. E-posta ile giriş bağlantısı iste.'
-              : 'Bu e-postaya bağlı başka bir davet var.'
+              ? t('This invite code was already used. Ask for a sign-in link by email.')
+              : t('Another invite is bound to this email.')
         return loginPage(c, { error }, 401, next)
       }
     })
     .post('/login/email', async (c) => {
       const form = await c.req.parseBody()
       const email = Email.safeParse(typeof form.email === 'string' ? form.email.trim() : '')
-      if (!email.success) return loginPage(c, { error: 'Geçerli bir e-posta yaz.' }, 401)
+      if (!email.success) return loginPage(c, { error: t('Enter a valid email address.') }, 401)
       const pass = await passes.findByEmail(email.data)
       if (pass) {
         await loginLinks.send(email.data).catch((err) => {
@@ -180,14 +181,14 @@ export function consoleRoutes(deps: {
       }
       // Same answer either way: the page does not tell which emails have a pass.
       return loginPage(c, {
-        info: 'Bu e-postaya bağlı bir davet varsa giriş bağlantısı gönderildi.',
+        info: t('If an invite is bound to this email, a sign-in link was sent.'),
       })
     })
     .get('/login/verify', async (c) => {
       const token = c.req.query('token') ?? ''
       const email = token ? await loginLinks.verify(token).catch(() => null) : null
       const pass = email ? await passes.findByEmail(email) : null
-      if (!pass) return loginPage(c, { error: 'Bağlantı geçersiz ya da süresi dolmuş.' }, 401)
+      if (!pass) return loginPage(c, { error: t('The link is invalid or expired.') }, 401)
       await passes.touchLogin(pass.id)
       logger.info('guest login', { pass_id: pass.id, remote_ip: clientIp(c) })
       return startGuest(c, pass.id)

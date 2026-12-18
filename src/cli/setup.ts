@@ -91,6 +91,7 @@ export async function runSetup(o: SetupOptions, out: Out): Promise<SetupResult> 
     traefikCertResolver: existingCompose.get('TRAEFIK_CERTRESOLVER'),
     traefikAcmeDir: existingCompose.get('TRAEFIK_ACME_DIR'),
     brand: existingApp.get('BRAND_NAME'),
+    language: existingApp.get('DEFAULT_LANGUAGE') as 'en' | 'tr' | undefined,
     mainApp: existingApp.get('BASE_DOMAIN_APP'),
     spamhausDqsKey: existingCompose.get('SPAMHAUS_DQS_KEY'),
     image: existingCompose.get('BIRAMAIL_IMAGE'),
@@ -197,6 +198,12 @@ async function ask(a: SetupAnswers, given: Partial<SetupAnswers>, out: Out): Pro
           a.traefikAcmeDir,
         )
     }
+    if (!given.language)
+      next.language = (await q(
+        'Language of the panel and emails (en / tr)',
+        a.language || 'en',
+        (v) => (v === 'en' || v === 'tr' ? undefined : 'Choose en or tr'),
+      )) as 'en' | 'tr'
     if (!given.publicIps)
       next.publicIps = (
         await q('Public IP addresses of this server (comma separated)', a.publicIps?.join(','))

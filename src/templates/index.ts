@@ -1,8 +1,9 @@
 import { z } from 'zod'
+import { language } from '../i18n/index.js'
 
 /**
- * Ready-made transactional emails. Each template has a schema for its variables and Turkish and
- * English copy; `render` returns subject, HTML and plain text. Variables are HTML-escaped, so app
+ * Ready-made transactional emails. Each template has a schema for its variables and English and
+ * Turkish copy (default: DEFAULT_LANGUAGE); `render` returns subject, HTML and plain text. Variables are HTML-escaped, so app
  * data can never inject markup.
  */
 
@@ -264,7 +265,7 @@ export function render(
     }))
     throw new TemplateError(`Invalid variables for template ${name}`, issues)
   }
-  const content = template.content(parsed.data, opts.language ?? 'tr', opts.appName)
+  const content = template.content(parsed.data, opts.language ?? language(), opts.appName)
   return { subject: content.subject, ...layout(content, opts.appName) }
 }
 

@@ -39,6 +39,7 @@ setup options (any answer given as a flag is not asked):
   --traefik-acme-dir <path>  Folder of Traefik's acme.json (mail ports reuse its certificates)
   --ip <addr>                Public IP of this server (repeatable; detected by default)
   --brand <name>             Display name instead of "biramail"
+  --language en|tr           Panel and email language (default en)
   --main-app <slug>          App that uses <domain> itself (you@<domain>)
   --spamhaus-dqs-key <key>   Free Spamhaus DQS key
   --image <ref> --tag <tag>  Container image (default ghcr.io/batuyilmazer/birapizza-mail:main)
@@ -70,6 +71,7 @@ const OPTIONS = {
   'traefik-acme-dir': { type: 'string' },
   ip: { type: 'string', multiple: true },
   brand: { type: 'string' },
+  language: { type: 'string' },
   'main-app': { type: 'string' },
   'spamhaus-dqs-key': { type: 'string' },
   image: { type: 'string' },
@@ -151,6 +153,7 @@ async function setupCommand(v: Values, dir: string, out: Out): Promise<number> {
         traefikAcmeDir: v['traefik-acme-dir'],
         publicIps: v.ip,
         brand: v.brand,
+        language: v.language as 'en' | 'tr' | undefined,
         mainApp: v['main-app'],
         spamhausDqsKey: v['spamhaus-dqs-key'],
         image: v.image,
