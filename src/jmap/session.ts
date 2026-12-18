@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { MailAccount } from '../db/schema.js'
+import { futureReleaseArgs, MAX_HOLD_SECONDS } from '../lib/release.js'
 import { CORE, type JmapLimits, MAIL, QUOTA, SUBMISSION } from './types.js'
 
 export const EMAIL_SORT_OPTIONS = [
@@ -43,7 +44,10 @@ export function sessionResource(
             emailQuerySortOptions: EMAIL_SORT_OPTIONS,
             mayCreateTopLevelMailbox: true,
           },
-          [SUBMISSION]: { maxDelayedSend: 0, submissionExtensions: {} },
+          [SUBMISSION]: {
+            maxDelayedSend: MAX_HOLD_SECONDS,
+            submissionExtensions: { FUTURERELEASE: futureReleaseArgs() },
+          },
           [QUOTA]: {},
         },
       },

@@ -139,12 +139,14 @@ export class AccountService {
       /** null turns forwarding off. */
       forwarding?: { to: string[]; keepCopy: boolean } | null
       plusAddressing?: boolean
+      sendDelaySeconds?: number
     },
   ): Promise<MailAccount> {
     const set: Partial<typeof mailAccounts.$inferInsert> = { updatedAt: new Date() }
     if (patch.displayName !== undefined) set.displayName = patch.displayName
     if (patch.password !== undefined) set.passwordHash = await hashPassword(patch.password)
     if (patch.plusAddressing !== undefined) set.plusAddressing = patch.plusAddressing
+    if (patch.sendDelaySeconds !== undefined) set.sendDelaySeconds = patch.sendDelaySeconds
     if (patch.forwarding !== undefined) {
       const to = [...new Set((patch.forwarding?.to ?? []).map((a) => a.trim().toLowerCase()))]
       if (to.length > 0) {
@@ -254,6 +256,7 @@ export function serializeAccount(a: MailAccount, app?: Pick<App, 'defaultQuotaBy
     display_name: a.displayName,
     forwarding: { to: a.forwardTo, keep_copy: a.forwardKeepCopy },
     plus_addressing: a.plusAddressing,
+    send_delay_seconds: a.sendDelaySeconds,
     ...(app
       ? {
           quota: {

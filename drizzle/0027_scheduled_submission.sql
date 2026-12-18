@@ -1,0 +1,1 @@
+ALTER TABLE "mail_accounts" ADD COLUMN "send_delay_seconds" integer DEFAULT 0 NOT NULL;

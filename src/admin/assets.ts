@@ -665,6 +665,7 @@ async function pageAccount(appId, accId, params) {
   const pw = h('input', { type: 'password', minlength: 12, autocomplete: 'new-password', placeholder: 'yeni şifre (en az 12)' })
   const fwd = h('input', { value: a.forwarding.to.join(', '), placeholder: 'adres1, adres2', size: 40 })
   const keep = h('input', { type: 'checkbox', checked: a.forwarding.keep_copy })
+  const delay = h('input', { type: 'number', min: 0, max: 300, value: a.send_delay_seconds ?? 0, style: 'width:5em' })
   const body = h('tbody')
   const more = h('button', { class: 'secondary more', hidden: true }, 'Daha fazla')
   let cursor = null
@@ -692,12 +693,14 @@ async function pageAccount(appId, accId, params) {
       const to = fwd.value.split(',').map((x) => x.trim()).filter(Boolean)
       patch.forwarding = to.length ? { to, keep_copy: keep.checked } : null
       if (pw.value) patch.password = pw.value
+      patch.send_delay_seconds = Number(delay.value || 0)
       await appApi(appId, 'PATCH', '/accounts/' + accId, patch)
       toast('Kaydedildi')
       reload()
     } },
       h('label', {}, 'Görünen ad', dname), h('label', {}, 'Şifre', pw),
       h('label', {}, 'Yönlendir', fwd), h('label', { class: 'row' }, keep, 'kopyasını sakla'),
+      h('label', {}, 'Gönderimi geri alma (sn)', delay),
       h('button', {}, 'Kaydet'),
       h('button', { type: 'button', class: 'danger', onclick: async () => {
         if (!confirm(a.address + ' ve tüm mailleri silinsin mi? Geri alınamaz.')) return

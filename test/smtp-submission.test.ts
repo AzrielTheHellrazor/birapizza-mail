@@ -192,3 +192,65 @@ describe('SMTP submission', () => {
     expect(info.accepted).toEqual(['x@example.org'])
   })
 })
+
+describe('FUTURERELEASE (RFC 4865)', () => {
+  /** A raw SMTP dialog; returns everything the server said. */
+  async function dialog(lines: string[]) {
+    const { connect } = await import('node:net')
+    const sock = connect(plainPort, '127.0.0.1')
+    let buf = ''
+    sock.on('data', (d) => {
+      buf += d.toString()
+    })
+    const waitCount = async (n: number) => {
+      for (let i = 0; i < 200; i++) {
+        // Count final reply lines ("NNN " at line start).
+        if ((buf.match(/^\d{3} /gm) ?? []).length >= n) return
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      throw new Error(`timeout: ${buf}`)
+    }
+    await waitCount(1)
+    for (const [i, line] of lines.entries()) {
+      sock.write(`${line}\r\n`)
+      await waitCount(i + 2)
+    }
+    sock.destroy()
+    return buf
+  }
+
+  it('advertises FUTURERELEASE and holds mail with HOLDFOR', async () => {
+    const a = await account('subapp', 'ali')
+    const auth = Buffer.from(`\0${a.address}\0${PASSWORD}`).toString('base64')
+    const out = await dialog([
+      'EHLO client.example',
+      `AUTH PLAIN ${auth}`,
+      `MAIL FROM:<${a.address}> HOLDFOR=3600`,
+      'RCPT TO:<x@example.org>',
+      'DATA',
+      `From: <${a.address}>\r\nTo: x@example.org\r\nSubject: Sonra\r\n\r\nGövde\r\n.`,
+      'QUIT',
+    ])
+    expect(out).toMatch(/250[- ]FUTURERELEASE 2592000 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/)
+    expect(out).toMatch(/250 2\.0\.0 Held until /)
+    const [msg] = await t.db.select().from(outboundMessages)
+    const ahead = (msg?.scheduledAt?.getTime() ?? 0) - Date.now()
+    expect(ahead).toBeGreaterThan(3500_000)
+    expect(ahead).toBeLessThanOrEqual(3600_000)
+    const [r] = await t.db.select().from(outboundRecipients)
+    expect(r?.nextAttemptAt?.getTime()).toBe(msg?.scheduledAt?.getTime())
+  })
+
+  it('refuses bad holds', async () => {
+    const a = await account('subapp', 'ali')
+    const auth = Buffer.from(`\0${a.address}\0${PASSWORD}`).toString('base64')
+    const out = await dialog([
+      'EHLO client.example',
+      `AUTH PLAIN ${auth}`,
+      `MAIL FROM:<${a.address}> HOLDFOR=99999999`,
+      `MAIL FROM:<${a.address}> HOLDUNTIL=yarin`,
+      'QUIT',
+    ])
+    expect(out.match(/^501 5\.5\.4 /gm)).toHaveLength(2)
+  })
+})
