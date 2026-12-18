@@ -2,6 +2,7 @@
   "name": "birapizza-mail",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "biramail: multi-tenant mail service for bira.pizza apps",
   "type": "module",
   "engines": {

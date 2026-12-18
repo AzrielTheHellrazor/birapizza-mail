@@ -20,6 +20,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "private": true
 }
