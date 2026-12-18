@@ -654,6 +654,43 @@ function quotaForm(appId, a, reload) {
   } }, h('label', {}, 'Hesap kotası (GB)', input), h('button', {}, 'Kaydet'))
 }
 
+/** Out-of-office reply and filter rules (JSON) of an account. */
+async function automationCards(appId, accId) {
+  const [{ vacation: v }, { rules }] = await Promise.all([
+    appApi(appId, 'GET', '/accounts/' + accId + '/vacation'), appApi(appId, 'GET', '/accounts/' + accId + '/rules'),
+  ])
+  const day = (iso) => (iso ? iso.slice(0, 10) : '')
+  const on = h('input', { type: 'checkbox', checked: v.enabled })
+  const subject = h('input', { value: v.subject || '', placeholder: 'Auto: <konu>', size: 30 })
+  const from = h('input', { type: 'date', value: day(v.from_date) })
+  const to = h('input', { type: 'date', value: day(v.to_date) })
+  const text = h('textarea', { rows: 3, cols: 60, placeholder: 'Şu an izindeyim, dönünce yanıtlayacağım.' })
+  text.value = v.text_body || ''
+  const vacation = h('form', { class: 'card', onsubmit: async (e) => {
+    e.preventDefault()
+    await appApi(appId, 'PUT', '/accounts/' + accId + '/vacation', {
+      enabled: on.checked, subject: subject.value.trim() || null, text_body: text.value || null,
+      from_date: from.value ? from.value + 'T00:00:00Z' : null, to_date: to.value ? to.value + 'T00:00:00Z' : null,
+    })
+    toast('Otomatik yanıt kaydedildi')
+  } }, h('h2', {}, 'Otomatik yanıt (izin)'),
+    h('div', { class: 'row' }, h('label', { class: 'row' }, on, 'açık'), h('label', {}, 'Konu', subject), h('label', {}, 'Başlangıç', from), h('label', {}, 'Bitiş', to)),
+    h('label', {}, 'Metin', text), h('button', {}, 'Kaydet'))
+  const json = h('textarea', { rows: 8, cols: 80, class: 'mono', spellcheck: false })
+  json.value = JSON.stringify(rules, null, 2)
+  const rulesCard = h('form', { class: 'card', onsubmit: async (e) => {
+    e.preventDefault()
+    let parsed
+    try { parsed = JSON.parse(json.value || '[]') } catch { return toast('Geçersiz JSON') }
+    const r = await appApi(appId, 'PUT', '/accounts/' + accId + '/rules', { rules: parsed })
+    json.value = JSON.stringify(r.rules, null, 2)
+    toast('Kurallar kaydedildi')
+  } }, h('h2', {}, 'Filtre kuralları'),
+    h('p', { class: 'muted' }, 'Sırayla uygulanır. Örnek: [{"conditions":[{"field":"subject","op":"contains","value":"fatura"}],"actions":[{"type":"move","mailbox":"Faturalar"}]}]'),
+    json, h('div', {}, h('button', {}, 'Kaydet')))
+  return [vacation, rulesCard]
+}
+
 async function pageAccount(appId, accId, params) {
   await apps()
   const [{ account: a }, { mailboxes }] = await Promise.all([
@@ -709,6 +746,7 @@ async function pageAccount(appId, accId, params) {
       } }, 'Hesabı sil')),
     h('p', {}, 'Kullanım: ' + quotaText(a.quota) + (a.quota.quota_bytes === null ? ' (uygulama varsayılanı)' : '')),
     ...(isAdmin() ? [quotaForm(appId, a, reload)] : []),
+    ...(await automationCards(appId, accId)),
     h('h2', {}, 'Klasörler'),
     h('div', { class: 'row' }, mailboxes.map((m) => {
       const label = m.name + ' (' + m.total + (m.unread ? ', ' + m.unread + ' okunmamış' : '') + ')'

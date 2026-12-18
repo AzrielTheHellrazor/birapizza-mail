@@ -40,9 +40,13 @@ export class Forwarder {
     raw: Buffer
     previous: Buffer
     junk: boolean
+    /** Instead of the account's forwarding addresses, e.g. a filter rule's. */
+    targets?: string[]
   }): Promise<ForwardOutcome> {
     const { app, account } = opts
-    const targets = account.forwardTo.filter((a) => a.toLowerCase() !== account.address)
+    const targets = (opts.targets ?? account.forwardTo).filter(
+      (a) => a.toLowerCase() !== account.address,
+    )
     if (targets.length === 0) return { forwarded: false, reason: 'no_targets' }
     if (opts.junk) return { forwarded: false, reason: 'junk' }
     // Bounces and other null-sender mail are never forwarded: they would loop between systems.

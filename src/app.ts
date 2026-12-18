@@ -26,6 +26,7 @@ import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { consoleOAuthRoutes, oauthRoutes } from './routes/oauth.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
+import { v1AccountSettingsRoutes } from './routes/v1/account-settings.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
@@ -137,6 +138,7 @@ export function createApp({
     maxForwardTargets: config.FORWARD_MAX_TARGETS,
   })
   const messageRoutes = v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES)
+  const accountSettingsRoutes = v1AccountSettingsRoutes(accounts, db)
   const domains = new DomainService(db, {
     mailBaseDomain: config.MAIL_BASE_DOMAIN,
     mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
@@ -238,6 +240,7 @@ export function createApp({
       tenant: [
         ['/accounts', accountRoutes],
         ['/accounts', messageRoutes],
+        ['/accounts', accountSettingsRoutes],
         ['/domains', domainRoutes],
         ['/webhooks', webhookRoutes],
         ['/addresses', addressRoutes],
@@ -270,6 +273,7 @@ export function createApp({
   })
   app.route('/admin/apps/:appId/v1/accounts', accountRoutes)
   app.route('/admin/apps/:appId/v1/accounts', messageRoutes)
+  app.route('/admin/apps/:appId/v1/accounts', accountSettingsRoutes)
   app.route('/admin/apps/:appId/v1/domains', domainRoutes)
   app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
@@ -318,6 +322,7 @@ export function createApp({
   app.route('/v1/app', v1AppRoutes())
   app.route('/v1/accounts', accountRoutes)
   app.route('/v1/accounts', messageRoutes)
+  app.route('/v1/accounts', accountSettingsRoutes)
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
   app.route('/v1/invites', v1InviteRoutes(invites))
   app.route('/v1/templates', v1TemplateRoutes())
