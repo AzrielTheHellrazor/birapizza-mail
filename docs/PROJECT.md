@@ -1,7 +1,7 @@
 # biramail: proje genel bakışı
 
 Son güncelleme: 18 Aralık 2026. Bu belge projenin amacını, özelliklerini, mimarisini, mevcut durumunu
-ve planlarını tek yerde toplar. API'nin ayrıntılı başvurusu [README](../README.md)'de, sunucu ve
+ve planlarını tek yerde toplar. API'nin ayrıntılı başvurusu [tr/reference.md](tr/reference.md)'de, sunucu ve
 dağıtım ayrıntıları [deploy/README.md](../deploy/README.md)'de, SDK [sdk/README.md](../sdk/README.md)'de.
 
 ## Amaç
@@ -172,7 +172,8 @@ eklentileri, Stalwart kapatıldıktan sonra eski volume'ların silinmesi.
 | Belge | Durum |
 | --- | --- |
 | Bu belge (`docs/PROJECT.md`) | Güncel genel bakış |
-| [README](../README.md) | Güncel API başvurusu |
+| [tr/reference.md](tr/reference.md) | Güncel API başvurusu (Türkçe) |
+| [README](../README.md) | İngilizce tanıtım ve kurulum |
 | [deploy/README.md](../deploy/README.md) | Güncel dağıtım ve geçiş adımları |
 | [MX geçiş planı](https://claude.ai/artifact/5XBHwXDcvbYSZxaA3yzhs5) | Güncel |
 | [Yeni mail özellikleri planı](https://claude.ai/artifact/KAZ3E9Qixx2LfuQfpoKXfb) | Kararlar Y1-Y7; #52-#61 ile uygulandı |

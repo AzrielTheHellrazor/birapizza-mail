@@ -10,9 +10,11 @@ published as-is on the project website.
 | [Quickstart](quickstart.md) | Create an app, send your first email, check delivery, receive webhooks |
 | [Migrating from Resend](migrating-from-resend.md) | Use biramail as a drop-in Resend replacement: SDK, webhooks, error codes, differences |
 | [OpenAPI spec](openapi.yaml) | Machine-readable reference of the app API (`/v1`) and the setup endpoints |
+| [MCP server](mcp.md) | Connect AI assistants to a biramail server: tools, keys, OAuth |
+| [Self-hosting](../install/README.md) | Install with one command, the `biramail` command, proxy modes, backups |
 
 The OpenAPI file works with any OpenAPI 3.1 tool, for example to render a reference site
 (`npx @redocly/cli build-docs docs/openapi.yaml`) or to generate a client.
 
-Project overview and plans: [PROJECT.md](PROJECT.md) (Turkish). Full feature reference: the main
-[README](../README.md) (Turkish).
+Full feature reference in Turkish: [tr/reference.md](tr/reference.md). Project history and plans:
+[PROJECT.md](PROJECT.md) (Turkish).

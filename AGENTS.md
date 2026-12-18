@@ -23,7 +23,8 @@ another mail server; the engine is in this repository.
 - `drizzle/` SQL migrations, applied on startup
 - `sdk/` TypeScript client (`biramail` on npm, MIT)
 - `install/` self-host bundle (compose files, Caddyfile, the `biramail` host command)
-- `docs/` developer docs (OpenAPI, quickstart, Resend migration, AI install)
+- `docs/` developer docs (OpenAPI, quickstart, Resend migration, MCP, AI install); `docs/tr/` the
+  Turkish feature reference
 
 ## Working on the code
 
@@ -50,4 +51,6 @@ Conventions:
   `npm run db:generate`.
 - Tenant isolation is the security boundary: every query on app data is scoped to the app.
 - Keep `docs/openapi.yaml` in sync when `/v1` changes.
+- User-facing text is English in code, wrapped in `t()`, with a Turkish entry in `src/i18n/tr.ts`.
+- PRs target `dev`; see CONTRIBUTING.md.
 - Semantic commit messages (`feat:`, `fix:`, `docs:`, `refactor:`, `ci:`), one feature per PR.
