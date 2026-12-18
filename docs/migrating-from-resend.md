@@ -200,4 +200,5 @@ assistants, and full control over your data.
 
 - [Quickstart](quickstart.md)
 - [OpenAPI spec](openapi.yaml)
-- [Main README](../README.md) (all features, in Turkish)
+- [Main README](../README.md)
+- [Turkish feature reference](tr/reference.md)

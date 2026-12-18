@@ -9,8 +9,8 @@ Throughout this guide:
 - `example.com` is the server's base mail domain (`MAIL_BASE_DOMAIN`). Every app gets its own
   sub-domain, so an app with the slug `shop` sends from `@shop.example.com`.
 
-You need a running biramail server. See the installation section of the main
-[README](../README.md) to set one up.
+You need a running biramail server. [Self-hosting](../install/README.md) sets one up with one
+command.
 
 ## 1. Create an app and an API key
 
@@ -31,7 +31,7 @@ curl -X POST https://api.example.com/admin/setup \
 ```
 
 **An AI assistant.** Connect an MCP client to `https://api.example.com/mcp` (see
-[MCP](../README.md#mcp-sunucusu-mcp)) and ask it to set up an app. It calls the `setup_app` tool.
+[MCP](mcp.md)) and ask it to set up an app. It calls the `setup_app` tool.
 
 Each way returns an API key like `bm_OymdD9ke_zs7oWOw...`. It is shown **only once**, so store it
 now, for example in your app's `.env`:
@@ -224,4 +224,4 @@ Common codes:
 - **Scheduling, TTL, tracking**: `scheduled_at`, `ttl` and `tracking` on `POST /v1/emails`.
 
 The full reference is the [OpenAPI spec](openapi.yaml). Feature details are in the main
-[README](../README.md).
+[README](../README.md) and the [Turkish reference](tr/reference.md).

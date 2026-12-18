@@ -1,0 +1,27 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Requests, commands or steps. Remove API keys, tokens and passwords.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Image tag (`biramail version`) or commit.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or `biramail doctor --json` output
+      description: Remove secrets and personal addresses.
+      render: text
