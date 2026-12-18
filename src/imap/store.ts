@@ -115,12 +115,20 @@ export class ImapStore {
     return all.find((m) => normalizePath(m.path) === want) ?? null
   }
 
-  async createMailbox(accountId: string, path: string): Promise<void> {
+  /** Creates a mailbox; `role` is a special use (CREATE-SPECIAL-USE) for the last level. */
+  async createMailbox(accountId: string, path: string, role?: string): Promise<void> {
     const parts = splitPath(path)
     if (parts.length === 0) throw new ImapError('Bad mailbox name', 'CANNOT')
     if (normalizePath(path) === 'INBOX') throw new ImapError('INBOX exists', 'ALREADYEXISTS')
     if (await this.findMailbox(accountId, path)) {
       throw new ImapError('Mailbox exists', 'ALREADYEXISTS')
+    }
+    if (role) {
+      const [taken] = await this.db
+        .select({ id: mailboxes.id })
+        .from(mailboxes)
+        .where(and(eq(mailboxes.accountId, accountId), eq(mailboxes.role, role)))
+      if (taken) throw new ImapError('Another mailbox has this special use', 'USEATTR')
     }
     // Missing parents are created too (RFC 3501 6.3.3).
     let parentId: string | null = null
@@ -133,7 +141,13 @@ export class ImapStore {
       }
       const [row]: Mailbox[] = await this.db
         .insert(mailboxes)
-        .values({ accountId, name: parts[i] as string, parentId, sortOrder: 100 })
+        .values({
+          accountId,
+          name: parts[i] as string,
+          parentId,
+          sortOrder: 100,
+          role: i === parts.length - 1 ? (role ?? null) : null,
+        })
         .returning()
       parentId = row?.id ?? null
     }

@@ -4,7 +4,7 @@ import { type AddressInfo, connect, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ImapFlow } from 'imapflow'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createImapServer } from '../src/imap/server.js'
 import { ImapStore } from '../src/imap/store.js'
 import { AccountAuthenticator } from '../src/jmap/auth.js'
@@ -343,5 +343,88 @@ describe('IMAP', () => {
     expect(fetched).toContain('FLAGS (\\Seen)')
     s.send('x7 LOGOUT\r\n')
     expect(await s.waitFor(/x7 OK/)).toContain('* BYE')
+  })
+})
+
+describe('IMAP extensions', () => {
+  const open: { close(): void }[] = []
+  afterEach(() => {
+    for (const s of open.splice(0)) s.close()
+  })
+  async function loggedIn() {
+    const a = await account()
+    const s = await rawSession()
+    open.push(s)
+    s.send(`a LOGIN ${a.address} "${PASSWORD}"\r\n`)
+    await s.waitFor(/a OK/)
+    s.take()
+    return { a, s }
+  }
+
+  it('LIST-STATUS, LIST-EXTENDED selection and return options', async () => {
+    const { a, s } = await loggedIn()
+    await store.deliver(a.account.id, mail('one'))
+    s.send('b LIST "" "*" RETURN (SUBSCRIBED STATUS (MESSAGES UNSEEN SIZE))\r\n')
+    const out = await s.waitFor(/b OK/)
+    expect(out).toMatch(
+      /\* LIST \(\\HasNoChildren \\Subscribed\) "\/" "INBOX"\r\n\* STATUS "INBOX" \(MESSAGES 1 UNSEEN 1 SIZE \d+\)/,
+    )
+    expect(out).toContain('* STATUS "Sent" (MESSAGES 0 UNSEEN 0 SIZE 0)')
+    s.take()
+    s.send('c LIST (SPECIAL-USE) "" "*"\r\n')
+    const special = await s.waitFor(/c OK/)
+    expect(special).not.toContain('"INBOX"')
+    expect(special).toContain('\\Sent')
+    expect(special).toContain('\\Trash')
+  })
+
+  it('ESEARCH and SEARCHRES', async () => {
+    const { a, s } = await loggedIn()
+    for (const subject of ['alpha', 'beta', 'alpha again']) {
+      await store.deliver(a.account.id, mail(subject))
+    }
+    s.send('b SELECT INBOX\r\n')
+    await s.waitFor(/b OK/)
+    s.take()
+    s.send('c UID SEARCH RETURN (MIN MAX COUNT ALL) SUBJECT alpha\r\n')
+    expect(await s.waitFor(/c OK/)).toContain('* ESEARCH (TAG "c") UID MIN 1 MAX 3 ALL 1,3 COUNT 2')
+    s.take()
+    s.send('d SEARCH RETURN () ALL\r\n')
+    expect(await s.waitFor(/d OK/)).toContain('* ESEARCH (TAG "d") ALL 1:3')
+    s.take()
+    s.send('e SEARCH RETURN (SAVE) SUBJECT beta\r\n')
+    const saved = await s.waitFor(/e OK/)
+    expect(saved).not.toContain('* SEARCH')
+    expect(saved).not.toContain('* ESEARCH')
+    s.take()
+    s.send('f UID FETCH $ (FLAGS)\r\n')
+    expect(await s.waitFor(/f OK/)).toMatch(/\* 2 FETCH \(UID 2 FLAGS \(\)\)/)
+  })
+
+  it('SORT by subject and reverse size', async () => {
+    const { a, s } = await loggedIn()
+    await store.deliver(a.account.id, mail('Re: banana'))
+    await store.deliver(a.account.id, mail('apple', 'a much longer body than the others here'))
+    await store.deliver(a.account.id, mail('cherry'))
+    s.send('b SELECT INBOX\r\n')
+    await s.waitFor(/b OK/)
+    s.take()
+    s.send('c SORT (SUBJECT) UTF-8 ALL\r\n')
+    expect(await s.waitFor(/c OK/)).toContain('* SORT 2 1 3')
+    s.take()
+    s.send('d UID SORT (REVERSE SIZE) UTF-8 ALL\r\n')
+    expect(await s.waitFor(/d OK/)).toMatch(/\* SORT 2 /)
+  })
+
+  it('CREATE-SPECIAL-USE refuses a second mailbox for a role', async () => {
+    const { s } = await loggedIn()
+    s.send('b CREATE "Old Sent" (USE (\\Sent))\r\n')
+    expect(await s.waitFor(/b (OK|NO)/)).toMatch(/b NO \[USEATTR\]/)
+    s.take()
+    s.send('c CREATE "Plain" (USE (\\Flagged))\r\n')
+    expect(await s.waitFor(/c (OK|NO)/)).toMatch(/c NO \[USEATTR\]/)
+    s.take()
+    s.send('d CAPABILITY\r\n')
+    expect(await s.waitFor(/d OK/)).toMatch(/LIST-STATUS.*ESEARCH.*SORT/)
   })
 })
