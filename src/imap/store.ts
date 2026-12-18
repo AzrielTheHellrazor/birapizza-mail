@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type Mailbox, type Message, mailboxes, messageMailboxes, messages } from '../db/schema.js'
+import {
+  imapExpunged,
+  type Mailbox,
+  type Message,
+  mailboxes,
+  messageMailboxes,
+  messages,
+} from '../db/schema.js'
 import { type MessageStore, normalizeKeywords } from '../services/messages.js'
 
 export const DELIMITER = '/'
@@ -62,6 +69,8 @@ export interface MailboxEntry {
   uid: number
   messageId: string
   keywords: string[]
+  /** CONDSTORE mod-sequence (RFC 7162). */
+  modseq: number
 }
 
 export class ImapError extends Error {
@@ -213,12 +222,45 @@ export class ImapStore {
         uid: messageMailboxes.uid,
         messageId: messageMailboxes.messageId,
         keywords: messages.keywords,
+        modseq: messageMailboxes.modseq,
       })
       .from(messageMailboxes)
       .innerJoin(messages, eq(messages.id, messageMailboxes.messageId))
       .where(eq(messageMailboxes.mailboxId, mailboxId))
       .orderBy(asc(messageMailboxes.uid))
     return rows
+  }
+
+  /** HIGHESTMODSEQ: the last change (message added, flags changed or removed) in the mailbox. */
+  async highestModseq(mailboxId: string): Promise<number> {
+    const [row] = await this.db.execute<{ m: string }>(sql`
+      select greatest(
+        (select max(modseq) from ${messageMailboxes} where mailbox_id = ${mailboxId}),
+        (select max(modseq) from ${imapExpunged} where mailbox_id = ${mailboxId}),
+        1)::text as m`)
+    return Number(row?.m ?? 1)
+  }
+
+  /** UIDs removed from the mailbox after `modseq` (QRESYNC), ascending. */
+  async vanishedSince(mailboxId: string, modseq: number): Promise<number[]> {
+    const rows = await this.db
+      .select({ uid: imapExpunged.uid })
+      .from(imapExpunged)
+      .where(and(eq(imapExpunged.mailboxId, mailboxId), sql`${imapExpunged.modseq} > ${modseq}`))
+      .orderBy(asc(imapExpunged.uid))
+    return rows.map((r) => r.uid)
+  }
+
+  /** Current mod-sequences of some messages in a mailbox. */
+  async modseqs(mailboxId: string, ids: string[]): Promise<Map<string, number>> {
+    if (ids.length === 0) return new Map()
+    const rows = await this.db
+      .select({ id: messageMailboxes.messageId, modseq: messageMailboxes.modseq })
+      .from(messageMailboxes)
+      .where(
+        and(eq(messageMailboxes.mailboxId, mailboxId), inArray(messageMailboxes.messageId, ids)),
+      )
+    return new Map(rows.map((r) => [r.id, r.modseq]))
   }
 
   async uidNext(mailboxId: string): Promise<number> {
