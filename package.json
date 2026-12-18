@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "biramail: multi-tenant mail service for bira.pizza apps",
+  "description": "biramail: self-hosted multi-tenant mail server with a Resend-compatible API",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -18,7 +18,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate-cli.ts",
-    "build:sdk": "tsc -p sdk/tsconfig.json"
+    "build:sdk": "tsc -p sdk/tsconfig.json",
+    "cli": "tsx src/cli/index.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
@@ -45,5 +46,8 @@
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "bin": {
+    "biramail": "dist/cli/index.js"
   }
 }
