@@ -48,7 +48,15 @@ const UpdateAppBody = z
     max_storage_bytes: bytesSchema.optional(),
     tracking: trackingSchema.optional(),
   })
-  .refine((b) => Object.values(b).some((v) => v !== undefined), 'nothing to update')
+  .refine(
+    (b) =>
+      Object.entries(b).some(([k, v]) =>
+        k === 'tracking'
+          ? b.tracking?.opens !== undefined || b.tracking?.clicks !== undefined
+          : v !== undefined,
+      ),
+    'nothing to update',
+  )
 const CreateKeyBody = z.object({ name: nameSchema })
 const PauseBody = z.object({ reason: z.string().trim().min(1).max(500).optional() })
 const IdParam = z.uuid()

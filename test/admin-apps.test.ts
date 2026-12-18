@@ -94,6 +94,7 @@ describe('apps', () => {
       new Date(app.updated_at).getTime(),
     )
     expect((await t.admin('PATCH', `/admin/apps/${app.id}`, {})).status).toBe(400)
+    expect((await t.admin('PATCH', `/admin/apps/${app.id}`, { tracking: {} })).status).toBe(400)
   })
 
   it('returns 404 for unknown and 400 for malformed ids', async () => {
