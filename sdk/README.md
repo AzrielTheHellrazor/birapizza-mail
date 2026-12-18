@@ -1,33 +1,45 @@
-# @birapizza/mail
+# biramail
 
-biramail API'si için TypeScript istemcisi. Gönderme kısmı Resend SDK'sı ile aynı şekildedir; çoğu
-uygulamada `new Resend(key)` yerine `new BiraMail(key)` yazmak yeterlidir.
+TypeScript client for a [biramail](https://github.com/batuyilmazer/birapizza-mail) server, the
+self-hosted multi-tenant mail service. Sending works like the Resend SDK: in most apps,
+replacing `new Resend(key)` with `new Biramail(key, { baseUrl })` is all it takes.
+
+```sh
+npm install biramail
+```
 
 ```ts
-import { BiraMail, verifyWebhook } from '@birapizza/mail'
+import { Biramail, verifyWebhook } from 'biramail'
 
-const mail = new BiraMail(process.env.BIRAMAIL_API_KEY!, { baseUrl: process.env.BIRAMAIL_BASE_URL })
+const mail = new Biramail(process.env.BIRAMAIL_API_KEY!, {
+  baseUrl: process.env.BIRAMAIL_BASE_URL, // e.g. https://api.example.com
+})
 
 const { data, error } = await mail.emails.send(
-  { from: 'Shop <hello@shop.mail.bira.pizza>', to: 'ayse@example.com', subject: 'Merhaba', html: '<p>Merhaba</p>' },
+  { from: 'Shop <hello@shop.example.com>', to: 'jane@example.org', subject: 'Hello', html: '<p>Hello</p>' },
   { idempotencyKey: `welcome-${userId}` },
 )
 
 await mail.batch.send([{ from, to, subject, text }])
-await mail.emails.get(id)          // durum, last_event, alıcı bazında sonuç
-await mail.emails.cancel(id)       // zamanlanmış mailler
+await mail.emails.get(id)          // status, last_event, per-recipient result
+await mail.emails.cancel(id)       // scheduled emails
 await mail.accounts.create({ localPart: 'ali' })
-await mail.webhooks.create({ url: 'https://app/hook', events: ['email.delivered', 'email.bounced'] })
+await mail.webhooks.create({ url: 'https://app.example.com/hook', events: ['email.delivered', 'email.bounced'] })
 
-// Webhook alıcısında (ham gövde ile):
+// In your webhook receiver (with the raw body):
 const event = verifyWebhook(rawBody, req.headers, process.env.BIRAMAIL_WEBHOOK_SECRET!)
 ```
 
-Hiçbir çağrı API hatası için exception fırlatmaz: sonuç her zaman `{ data, error }` biçimindedir.
-`verifyWebhook` geçersiz imzada hata fırlatır.
+`baseUrl` (or `BIRAMAIL_BASE_URL`) is required: it is the API URL of your own server.
 
-Derleme: repo kökünde `npm run build:sdk` (çıktı `sdk/dist`).
+No call throws for API errors: the result is always `{ data, error }`. `verifyWebhook` throws on
+an invalid signature.
 
-## Lisans
+The old names `BiraMail` and `@birapizza/mail` still work in existing code; `BiraMail` is an alias
+of `Biramail`.
 
-MIT. Ayrıntı: [LICENSE](LICENSE). Servisin kendisi AGPL-3.0-only lisanslıdır.
+Build: `npm run build:sdk` in the repository root (output in `sdk/dist`).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The service itself is AGPL-3.0-only.

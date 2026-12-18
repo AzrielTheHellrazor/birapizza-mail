@@ -11,8 +11,8 @@ export const PROJECT_URL = 'https://github.com/batuyilmazer/birapizza-mail'
 export const DOCS_URL = `${PROJECT_URL}/tree/main/docs`
 
 /** TypeScript SDK package and its client class, as shown in generated snippets. */
-export const SDK_PACKAGE = '@birapizza/mail'
-export const SDK_CLASS = 'BiraMail'
+export const SDK_PACKAGE = 'biramail'
+export const SDK_CLASS = 'Biramail'
 
 let name = PRODUCT
 

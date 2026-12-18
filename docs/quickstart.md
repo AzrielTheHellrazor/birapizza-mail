@@ -96,9 +96,9 @@ yet: build it with `npm run build:sdk` and depend on the `sdk/` folder, or copy 
 project.
 
 ```ts
-import { BiraMail } from '@birapizza/mail'
+import { Biramail } from 'biramail'
 
-const mail = new BiraMail(process.env.BIRAMAIL_API_KEY!, {
+const mail = new Biramail(process.env.BIRAMAIL_API_KEY!, {
   baseUrl: process.env.BIRAMAIL_BASE_URL,
 })
 
@@ -163,7 +163,7 @@ signed per [Standard Webhooks](https://www.standardwebhooks.com), the same schem
 Svix, so any Standard Webhooks or Svix verifier works. With the SDK:
 
 ```ts
-import { verifyWebhook } from '@birapizza/mail'
+import { verifyWebhook } from 'biramail'
 
 // Use the raw body, exactly as received.
 const event = verifyWebhook(rawBody, req.headers, process.env.BIRAMAIL_WEBHOOK_SECRET!)
