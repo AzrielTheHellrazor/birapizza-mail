@@ -31,6 +31,8 @@ Servisin dört kullanım alanı var:
 Kullanıcılar Batu ve arkadaşlarıdır. Güvenlik hedefi kiracı izolasyonudur; dışarıya açık SaaS,
 faturalama ve yabancı müşteri güvenliği kapsam dışıdır.
 
+Lisans: servis [AGPL-3.0-only](../LICENSE), SDK (`sdk/`) [MIT](../sdk/LICENSE).
+
 ## Temel kavramlar
 
 | Kavram | Açıklama |

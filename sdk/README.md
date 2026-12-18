@@ -27,3 +27,7 @@ Hiçbir çağrı API hatası için exception fırlatmaz: sonuç her zaman `{ dat
 `verifyWebhook` geçersiz imzada hata fırlatır.
 
 Derleme: repo kökünde `npm run build:sdk` (çıktı `sdk/dist`).
+
+## Lisans
+
+MIT. Ayrıntı: [LICENSE](LICENSE). Servisin kendisi AGPL-3.0-only lisanslıdır.

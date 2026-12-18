@@ -667,3 +667,12 @@ npm run lint && npm run typecheck && npm test
 
 Şema değişikliği: `src/db/schema.ts`'i düzenle, `npm run db:generate` ile migration üret ve commit'le.
 Servis açılışta bekleyen migration'ları kendisi uygular (`npm run db:migrate` ile elle de çalıştırılabilir).
+
+## Lisans
+
+Servis [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only) ile lisanslıdır.
+SDK (`sdk/`) ise [MIT](sdk/LICENSE) lisanslıdır; SDK'yı kullanan uygulamalar kendi lisanslarını özgürce seçebilir.
+
+AGPL'in 13. maddesi gereği, servisi değiştirip ağ üzerinden başkalarına sunuyorsanız
+kullanıcılarına değiştirilmiş sürümün kaynak koduna erişim imkânı vermeniz gerekir.
+Bu servisin kaynak kodu: <https://github.com/batuyilmazer/birapizza-mail>
