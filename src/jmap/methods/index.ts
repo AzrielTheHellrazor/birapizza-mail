@@ -17,6 +17,7 @@ import {
   submissionSet,
 } from './submission.js'
 import { threadGet } from './thread.js'
+import { vacationGet, vacationSet } from './vacation.js'
 
 export const METHODS: Record<string, MethodDef> = {
   'Core/echo': coreEcho,
@@ -46,4 +47,6 @@ export const METHODS: Record<string, MethodDef> = {
   'Quota/changes': quotaChanges,
   'Quota/query': quotaQuery,
   'Quota/queryChanges': quotaQueryChanges,
+  'VacationResponse/get': vacationGet,
+  'VacationResponse/set': vacationSet,
 }

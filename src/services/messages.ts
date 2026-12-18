@@ -100,6 +100,26 @@ export class MessageStore {
     return row ?? null
   }
 
+  /**
+   * A mailbox by JMAP id or by path of names ("Projeler/2026", case-insensitive), as filter
+   * rules name them; null when there is none.
+   */
+  async findMailboxByPath(accountId: string, ref: string): Promise<Mailbox | null> {
+    const rows = await this.db.select().from(mailboxes).where(eq(mailboxes.accountId, accountId))
+    if (/^[0-9a-f-]{36}$/i.test(ref)) return rows.find((m) => m.id === ref.toLowerCase()) ?? null
+    let parent: string | null = null
+    let found: Mailbox | null = null
+    for (const part of ref.split('/').filter(Boolean)) {
+      found =
+        rows.find(
+          (m) => m.parentId === parent && m.name.toLowerCase() === part.trim().toLowerCase(),
+        ) ?? null
+      if (!found) return null
+      parent = found.id
+    }
+    return found
+  }
+
   async resolveMailbox(accountId: string, idOrRole: string): Promise<Mailbox> {
     const isUuid = /^[0-9a-f-]{36}$/i.test(idOrRole)
     const [row] = await this.db

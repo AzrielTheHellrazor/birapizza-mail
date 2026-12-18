@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { MailAccount } from '../db/schema.js'
 import { futureReleaseArgs, MAX_HOLD_SECONDS } from '../lib/release.js'
-import { CORE, type JmapLimits, MAIL, QUOTA, SUBMISSION } from './types.js'
+import { CORE, type JmapLimits, MAIL, QUOTA, SUBMISSION, VACATION } from './types.js'
 
 export const EMAIL_SORT_OPTIONS = [
   'receivedAt',
@@ -28,6 +28,7 @@ export function sessionResource(
       [MAIL]: {},
       [SUBMISSION]: {},
       [QUOTA]: {},
+      [VACATION]: {},
     },
     accounts: {
       [id]: {
@@ -49,10 +50,17 @@ export function sessionResource(
             submissionExtensions: { FUTURERELEASE: futureReleaseArgs() },
           },
           [QUOTA]: {},
+          [VACATION]: {},
         },
       },
     },
-    primaryAccounts: { [CORE]: id, [MAIL]: id, [SUBMISSION]: id, [QUOTA]: id },
+    primaryAccounts: {
+      [CORE]: id,
+      [MAIL]: id,
+      [SUBMISSION]: id,
+      [QUOTA]: id,
+      [VACATION]: id,
+    },
     username: account.address,
     apiUrl: `${baseUrl}/jmap/api`,
     downloadUrl: `${baseUrl}/jmap/download/{accountId}/{blobId}/{name}?accept={type}`,

@@ -14,6 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { MailRule } from '../services/rule-types.js'
 
 export const appStatus = pgEnum('app_status', ['active', 'suspended'])
 
@@ -143,6 +144,8 @@ export const mailAccounts = pgTable(
     plusAddressing: boolean('plus_addressing').notNull().default(true),
     /** Seconds JMAP submissions wait before release, so the client can undo them. */
     sendDelaySeconds: integer('send_delay_seconds').notNull().default(0),
+    /** Inbound filter rules (conditions -> actions), see services/rules.ts. */
+    rules: jsonb('rules').$type<MailRule[]>().notNull().default([]),
     /** Storage quota in bytes; null uses the app default (else 1 GiB). */
     quotaBytes: bigint('quota_bytes', { mode: 'number' }),
     /** Sum of the account's message sizes, kept by a trigger on `messages`. */
@@ -289,6 +292,35 @@ export const domainCatchAll = pgTable('domain_catch_all', {
 })
 
 export type DomainCatchAll = typeof domainCatchAll.$inferSelect
+
+/** Out-of-office reply of an account (JMAP VacationResponse, RFC 8621 8). */
+export const vacationResponses = pgTable('vacation_responses', {
+  accountId: uuid('account_id')
+    .primaryKey()
+    .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+  isEnabled: boolean('is_enabled').notNull().default(false),
+  fromDate: timestamp('from_date', { withTimezone: true }),
+  toDate: timestamp('to_date', { withTimezone: true }),
+  subject: text('subject'),
+  textBody: text('text_body'),
+  htmlBody: text('html_body'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type VacationResponse = typeof vacationResponses.$inferSelect
+
+/** Who got an out-of-office reply when: one reply per sender per period (RFC 3834 2). */
+export const vacationReplies = pgTable(
+  'vacation_replies',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    sender: text('sender').notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.sender] })],
+)
 
 /** UIDs removed from a mailbox, with the mod-sequence of the removal (QRESYNC VANISHED). */
 export const imapExpunged = pgTable(

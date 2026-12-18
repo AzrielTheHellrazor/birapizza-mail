@@ -32,6 +32,7 @@ import { MessageStore } from './services/messages.js'
 import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
 import { QuotaService } from './services/quota.js'
+import { VacationService } from './services/vacation.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
 import { createSubmissionSmtp } from './smtp/submission.js'
@@ -88,7 +89,8 @@ const store = new MessageStore(db, blobs)
 const srs = new Srs(
   config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
 )
-const forwarder = new Forwarder(new OutboundQueue(db, blobs, outboundScan), srs, logger)
+const inboundQueue = new OutboundQueue(db, blobs, outboundScan)
+const forwarder = new Forwarder(inboundQueue, srs, logger)
 // One key/certificate pair for every mail listener, re-read hourly so a renewed
 // certificate is served without a restart.
 const tlsFiles =
@@ -110,6 +112,7 @@ const smtp =
         forwarding: { forwarder, srs },
         tlsReportAddress: `${TLS_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
         quota: new QuotaService(db, logger),
+        vacation: new VacationService(db, inboundQueue, logger),
         ipLimits: {
           maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
           connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
