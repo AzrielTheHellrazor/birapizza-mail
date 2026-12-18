@@ -50,6 +50,13 @@ services:
       traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-https}
       traefik.http.routers.biramail.tls.certresolver: letsencrypt
       traefik.http.services.biramail.loadbalancer.server.port: "3000"
+      # Mail client discovery and MTA-STS hosts (autoconfig.<d>, autodiscover.<d>,
+      # mta-sts.<d>). Off until DISCOVERY_RULE is set in .env, because Traefik asks Let's
+      # Encrypt for every host in it and the names need DNS records first (see README).
+      traefik.http.routers.biramail-discovery.rule: ${DISCOVERY_RULE:-PathPrefix(`/__discovery-off__`)}
+      traefik.http.routers.biramail-discovery.entrypoints: ${TRAEFIK_ENTRYPOINT:-https}
+      traefik.http.routers.biramail-discovery.tls.certresolver: letsencrypt
+      traefik.http.routers.biramail-discovery.service: biramail
 
   # Copies the Let's Encrypt certificates Traefik keeps in acme.json out as PEM files
   # (one folder per domain) for the mail listeners. Only runs with COMPOSE_PROFILES=certs

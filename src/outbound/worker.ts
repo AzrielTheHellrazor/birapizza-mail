@@ -12,9 +12,11 @@ import {
   suppressions,
 } from '../db/schema.js'
 import type { Logger } from '../lib/logger.js'
+import { mxMatches } from '../protocols/mta-sts.js'
 import type { MessageStore } from '../services/messages.js'
 import type { BlobStore } from '../store/blobs.js'
 import { recordEmailEvents } from '../webhooks/events.js'
+import type { MtaStsResolver } from './mta-sts.js'
 import { type MxResolver, NoMxError } from './mx.js'
 import { type DeliveryAttempt, deliverToHost, type RecipientResult } from './smtp-client.js'
 import { isBlockReply, providerOf, type Throttle } from './throttle.js'
@@ -49,6 +51,8 @@ export interface WorkerOptions {
   ipv4Only?: boolean
   /** Operator alerts (reputation blocks). */
   alerter?: Alerter
+  /** Recipient domains' MTA-STS policies. Unset: TLS stays opportunistic everywhere. */
+  mtaSts?: { resolver: Pick<MtaStsResolver, 'policyFor'>; enforce: boolean }
 }
 
 /** Enhanced status codes that mean the address itself is bad: stop sending to it. */
@@ -66,8 +70,10 @@ function isHardBounce(response: string): boolean {
 export class DeliveryWorker {
   private timer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
-  private readonly o: Required<Omit<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter'>> &
-    Pick<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter'>
+  private readonly o: Required<
+    Omit<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter' | 'mtaSts'>
+  > &
+    Pick<WorkerOptions, 'deliver' | 'now' | 'throttle' | 'alerter' | 'mtaSts'>
 
   constructor(opts: WorkerOptions) {
     this.o = {
@@ -78,6 +84,31 @@ export class DeliveryWorker {
       ipv4Only: false,
       ...opts,
     }
+  }
+
+  /**
+   * Applies the recipient domain's MTA-STS policy: in enforce mode only matching MX hosts are
+   * tried, with verified TLS. Testing mode, and enforce while enforcement is off, only log.
+   */
+  private async stsFor(
+    domain: string,
+    hosts: { host: string }[],
+    appId: string,
+  ): Promise<{ hosts: { host: string }[]; enforce: boolean }> {
+    if (!this.o.mtaSts) return { hosts, enforce: false }
+    const policy = await this.o.mtaSts.resolver.policyFor(domain).catch(() => null)
+    if (!policy || policy.mode === 'none') return { hosts, enforce: false }
+    const matching = hosts.filter((h) => mxMatches(h.host, policy.mx))
+    const enforce = policy.mode === 'enforce' && this.o.mtaSts.enforce
+    if (!enforce && matching.length < hosts.length) {
+      this.o.logger.warn('outbound mta-sts mismatch (not enforced)', {
+        app_id: appId,
+        recipient_domain: domain,
+        mode: policy.mode,
+        mx: hosts.filter((h) => !matching.includes(h)).map((h) => h.host),
+      })
+    }
+    return enforce ? { hosts: matching, enforce } : { hosts, enforce }
   }
 
   private now() {
@@ -205,7 +236,14 @@ export class DeliveryWorker {
         outcome: 'temp',
         response: 'not attempted',
       }))
-      for (const h of hosts) {
+      const sts = await this.stsFor(first.domain, hosts, message.appId)
+      if (sts.enforce && sts.hosts.length === 0) {
+        results = results.map((r) => ({
+          ...r,
+          response: `4.7.5 MTA-STS: no MX of ${first.domain} matches its policy`,
+        }))
+      }
+      for (const h of sts.hosts) {
         mxHost = h.host
         results = await (this.o.deliver ?? deliverToHost)({
           host: h.host,
@@ -215,6 +253,7 @@ export class DeliveryWorker {
           recipients: group.map((r) => r.address),
           raw,
           ipv4Only: this.o.ipv4Only,
+          requireTls: sts.enforce,
         })
         const signal = this.o.throttle?.report(
           provider,

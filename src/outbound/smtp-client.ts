@@ -13,6 +13,11 @@ export interface DeliveryAttempt {
   timeoutMs?: number
   /** Connect to an IPv4 address of `host` only (TLS still uses `host` as the server name). */
   ipv4Only?: boolean
+  /**
+   * MTA-STS enforce: STARTTLS is required and the certificate must be valid for `host`.
+   * Without it TLS is opportunistic and unverified.
+   */
+  requireTls?: boolean
 }
 
 export interface RecipientResult {
@@ -34,7 +39,7 @@ function describe(err: SmtpError): string {
 
 /**
  * One SMTP transaction to one host: opportunistic STARTTLS (certificates are not verified, as is
- * usual between MTAs without MTA-STS/DANE), then MAIL/RCPT/DATA. Never throws; every recipient
+ * usual between MTAs without MTA-STS/DANE; with `requireTls` they are), then MAIL/RCPT/DATA. Never throws; every recipient
  * gets an outcome.
  */
 export async function deliverToHost(a: DeliveryAttempt): Promise<RecipientResult[]> {
@@ -63,8 +68,9 @@ function session(a: DeliveryAttempt, address: string): Promise<RecipientResult[]
     port: a.port,
     name: a.helo,
     secure: false,
-    opportunisticTLS: true,
-    tls: { rejectUnauthorized: false },
+    opportunisticTLS: !a.requireTls,
+    requireTLS: a.requireTls ?? false,
+    tls: { rejectUnauthorized: a.requireTls ?? false, servername: a.host },
     connectionTimeout: Math.min(timeout, 30_000),
     greetingTimeout: Math.min(timeout, 30_000),
     socketTimeout: timeout,

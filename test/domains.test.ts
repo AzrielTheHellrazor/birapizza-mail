@@ -65,7 +65,20 @@ describe('custom domains', () => {
       'TXT shop.example',
       expect.stringMatching(/^TXT bm\d{6}\._domainkey\.shop\.example$/),
       'TXT _dmarc.shop.example',
+      'SRV _submissions._tcp.shop.example',
+      'SRV _submission._tcp.shop.example',
+      'SRV _imaps._tcp.shop.example',
+      'SRV _imap._tcp.shop.example',
+      'SRV _autodiscover._tcp.shop.example',
+      'TXT _smtp._tls.shop.example',
     ])
+    expect(records.find((r) => r.name.startsWith('_imaps'))).toMatchObject({
+      value: '0 1 993 mx.example.test',
+      optional: true,
+    })
+    expect(records.at(-1)?.value).toBe(
+      'v=TLSRPTv1; rua=mailto:tls-reports@mail.example.test,https://api.mail.example.test/tlsrpt',
+    )
     expect(records[0]?.value).toMatch(/^biramail-verify=\w{32}$/)
     expect(records[2]?.value).toBe('v=spf1 a:mx.example.test ~all')
 

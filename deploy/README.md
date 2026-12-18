@@ -63,6 +63,29 @@ the host ports changes.
 
 Rollback: clear the `PUBLISH_*` values, `docker compose up -d`, start Stalwart.
 
+### Mail client discovery and MTA-STS (after the cutover)
+
+The app answers Thunderbird autoconfig, Outlook autodiscover, Apple
+`.mobileconfig` (`/mobileconfig?email=`), the MTA-STS policy and HTTPS TLS
+reports (`/tlsrpt`) on any host that reaches it. To publish them for
+`bira.pizza` (needs Batu's approval, DNS changes):
+
+1. DNS (proxy off): `autoconfig`, `autodiscover` and `mta-sts` `.bira.pizza`
+   A/AAAA → the server, like `api.mail.bira.pizza`.
+2. `.env`: ``DISCOVERY_RULE=Host(`autoconfig.bira.pizza`) || Host(`autodiscover.bira.pizza`) || Host(`mta-sts.bira.pizza`)``,
+   then `docker compose up -d` and wait for the certificates.
+3. DNS TXT: `_mta-sts.bira.pizza` = `v=STSv1; id=<id>` (any new id whenever
+   the policy changes) and `_smtp._tls.bira.pizza` =
+   `v=TLSRPTv1; rua=mailto:tls-reports@bira.pizza,https://api.mail.bira.pizza/tlsrpt`.
+   Optional SRV records per domain are listed with the domain's DNS records.
+4. Start with `MTA_STS_MODE=testing` (default) and switch to `enforce` once
+   the TLS reports are clean for a couple of weeks.
+
+Thunderbird also finds `autoconfig.bira.pizza` for `<slug>.bira.pizza` and
+custom domains through their MX, so one host covers every domain.
+Outbound, the worker honours other domains' MTA-STS policies
+(`OUTBOUND_MTA_STS=true`); `false` only logs mismatches.
+
 | File | Content | Changed by |
 | --- | --- | --- |
 | `docker-compose.yml` | copy of `deploy/docker-compose.yml` from the deployed commit | each deploy |
