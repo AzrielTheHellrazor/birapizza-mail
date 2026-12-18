@@ -5,6 +5,7 @@ uygulaması ve webmail için JMAP/IMAP arka ucu. Stalwart'ın ve Resend'in yerin
 TypeScript, Hono, PostgreSQL (Drizzle ORM), Node 22.
 
 **Projenin amacı, özellikleri, mimarisi, mevcut durumu ve planları: [docs/PROJECT.md](docs/PROJECT.md).**
+**Geliştirici dokümanları (İngilizce): [docs/](docs/README.md): [Quickstart](docs/quickstart.md), [Resend'den geçiş](docs/migrating-from-resend.md), [OpenAPI](docs/openapi.yaml).**
 Bu dosya API başvurusudur. Eski masaüstü uygulaması belgeleri [deprecated/](deprecated/) altında.
 
 ## Kavramlar
