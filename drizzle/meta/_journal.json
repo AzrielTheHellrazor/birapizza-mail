@@ -183,6 +183,13 @@
       "when": 1797594399592,
       "tag": "0025_delivery_ttl",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797594767199,
+      "tag": "0026_quotas",
+      "breakpoints": true
     }
   ]
 }

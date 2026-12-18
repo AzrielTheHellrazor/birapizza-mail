@@ -3,8 +3,10 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { type AddressInfo, connect, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
 import { ImapFlow } from 'imapflow'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { mailAccounts } from '../src/db/schema.js'
 import { createImapServer } from '../src/imap/server.js'
 import { ImapStore } from '../src/imap/store.js'
 import { AccountAuthenticator } from '../src/jmap/auth.js'
@@ -481,5 +483,31 @@ describe('IMAP extensions', () => {
     s.take()
     s.send(`h UID FETCH 1:* (FLAGS) (CHANGEDSINCE ${before} VANISHED)\r\n`)
     expect(await s.waitFor(/h OK/)).toContain('* VANISHED (EARLIER) 2')
+  })
+
+  it('QUOTA: GETQUOTAROOT, GETQUOTA, DELETED-STORAGE and APPEND over quota', async () => {
+    const { a, s } = await loggedIn()
+    await store.deliver(a.account.id, mail('one', 'x'.repeat(3000)))
+    s.send('b GETQUOTAROOT INBOX\r\n')
+    const out = await s.waitFor(/b OK/)
+    expect(out).toContain('* QUOTAROOT "INBOX" ""')
+    expect(out).toMatch(/\* QUOTA "" \(STORAGE \d+ 1048576\)/)
+    s.take()
+    s.send('c GETQUOTA ""\r\n')
+    expect(await s.waitFor(/c OK/)).toContain('* QUOTA ""')
+    s.take()
+    s.send('d SETQUOTA "" (STORAGE 1)\r\n')
+    expect(await s.waitFor(/d NO/)).toContain('[NOPERM]')
+    s.take()
+    s.send('e STATUS INBOX (DELETED DELETED-STORAGE)\r\n')
+    expect(await s.waitFor(/e OK/)).toContain('(DELETED 0 DELETED-STORAGE 0)')
+    s.take()
+    await t.db
+      .update(mailAccounts)
+      .set({ quotaBytes: 1000 })
+      .where(eq(mailAccounts.id, a.account.id))
+    const msg = mail('two').toString()
+    s.send(`f APPEND INBOX {${Buffer.byteLength(msg)}+}\r\n${msg}\r\n`)
+    expect(await s.waitFor(/f NO/)).toContain('[OVERQUOTA]')
   })
 })

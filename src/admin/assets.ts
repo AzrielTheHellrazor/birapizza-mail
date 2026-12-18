@@ -115,6 +115,10 @@ let ROLE = 'admin'
 let BASE = '/admin'
 let ME = null
 const isAdmin = () => ROLE === 'admin'
+const GB = 1024 ** 3
+/** GB text from an input to bytes; empty means the default (null). */
+const gbBytes = (v) => (v === '' ? null : Math.round(Number(v) * GB))
+const quotaText = (q) => (q ? fmtBytes(q.used_bytes) + ' / ' + fmtBytes(q.limit_bytes) : '')
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag)
@@ -266,15 +270,27 @@ function featuresForm(a, reload) {
   })
   const ceiling = !isAdmin() && ME.pass.max_accounts !== null ? ME.pass.max_accounts : null
   const max = h('input', { type: 'number', min: 0, max: ceiling ?? undefined, placeholder: ceiling === null ? 'sınırsız' : 'en fazla ' + ceiling, value: a.max_accounts ?? '' })
+  // Quotas in GB; only the admin sets them (decision Y4: default 1 GB per account).
+  const gbInput = (bytes, placeholder) => h('input', { type: 'number', min: 0.001, step: 'any', placeholder, value: bytes ? bytes / GB : '' })
+  const quota = gbInput(a.default_quota_bytes, '1')
+  const storage = gbInput(a.max_storage_bytes, 'sınırsız')
   return h('form', { class: 'card', onsubmit: async (e) => {
     e.preventDefault()
     const features = Object.fromEntries(boxes.filter((b) => !b.disabled).map((b) => [b.name, b.checked]))
-    await api('PATCH', '/apps/' + a.id, { features, max_accounts: max.value === '' ? null : Number(max.value) })
+    const patch = { features, max_accounts: max.value === '' ? null : Number(max.value) }
+    if (isAdmin()) {
+      patch.default_quota_bytes = gbBytes(quota.value)
+      patch.max_storage_bytes = gbBytes(storage.value)
+    }
+    await api('PATCH', '/apps/' + a.id, patch)
     toast('Özellikler kaydedildi'); reload()
   } },
     h('h2', {}, 'Özellikler ve limitler'),
     h('div', { class: 'row' }, ...boxes.map((b) => h('label', { class: 'row' }, b, ' ' + FEATURE_LABELS[b.name]))),
-    h('div', { class: 'row' }, h('label', {}, 'En fazla hesap', max), h('button', {}, 'Kaydet')),
+    h('div', { class: 'row' }, h('label', {}, 'En fazla hesap', max),
+      isAdmin() ? h('label', {}, 'Hesap kotası (GB)', quota) : null,
+      isAdmin() ? h('label', {}, 'Toplam depolama (GB)', storage) : null,
+      h('button', {}, 'Kaydet')),
   )
 }
 
@@ -489,7 +505,7 @@ async function pageLogs(params) {
 // ---------------------------------------------------------------- per-app (acts as the app)
 
 const appApi = (appId, method, path, body) => api(method, '/apps/' + appId + '/v1' + path, body)
-const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.received']
+const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.received', 'account.quota_warning']
 const addrList = (list) => (list || []).map((a) => a.name ? a.name + ' <' + a.email + '>' : a.email).join(', ')
 const showSecret = (label, value, boxId) => {
   const box = document.getElementById(boxId || 'secret')
@@ -528,9 +544,9 @@ async function appSections(id, a) {
     } }, h('label', {}, 'Yeni hesap', local), h('label', {}, '@', domainSel), h('label', {}, ' ', dname), h('label', {}, ' ', pw), h('button', {}, 'Oluştur')),
     h('div', { id: 'secret-accounts' }),
     accounts.length
-      ? table(['Adres', 'Görünen ad', 'Yönlendirme', 'Oluşturma'], accounts.map((x) => h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + id + '/accounts/' + x.id } },
+      ? table(['Adres', 'Görünen ad', 'Yönlendirme', 'Kullanım', 'Oluşturma'], accounts.map((x) => h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + id + '/accounts/' + x.id } },
         h('td', { class: 'mono' }, x.address), h('td', {}, x.display_name || ''),
-        h('td', { class: 'mono wrap' }, x.forwarding.to.join(', ')), h('td', {}, fmtTime(x.created_at)))))
+        h('td', { class: 'mono wrap' }, x.forwarding.to.join(', ')), h('td', {}, quotaText(x.quota)), h('td', {}, fmtTime(x.created_at)))))
       : h('p', { class: 'muted' }, 'Hesap yok.'),
   ]
 
@@ -628,6 +644,16 @@ async function pageDomain(appId, domainId) {
   )
 }
 
+/** Admin only: the account's own quota in GB; empty follows the app default. */
+function quotaForm(appId, a, reload) {
+  const input = h('input', { type: 'number', min: 0.001, step: 'any', placeholder: 'varsayılan', value: a.quota.quota_bytes ? a.quota.quota_bytes / GB : '' })
+  return h('form', { class: 'filters card', onsubmit: async (e) => {
+    e.preventDefault()
+    await api('PUT', '/apps/' + appId + '/accounts/' + a.id + '/quota', { quota_bytes: gbBytes(input.value) })
+    toast('Kota kaydedildi'); reload()
+  } }, h('label', {}, 'Hesap kotası (GB)', input), h('button', {}, 'Kaydet'))
+}
+
 async function pageAccount(appId, accId, params) {
   await apps()
   const [{ account: a }, { mailboxes }] = await Promise.all([
@@ -678,6 +704,8 @@ async function pageAccount(appId, accId, params) {
         await appApi(appId, 'DELETE', '/accounts/' + accId)
         location.hash = '#/apps/' + appId
       } }, 'Hesabı sil')),
+    h('p', {}, 'Kullanım: ' + quotaText(a.quota) + (a.quota.quota_bytes === null ? ' (uygulama varsayılanı)' : '')),
+    ...(isAdmin() ? [quotaForm(appId, a, reload)] : []),
     h('h2', {}, 'Klasörler'),
     h('div', { class: 'row' }, mailboxes.map((m) => {
       const label = m.name + ' (' + m.total + (m.unread ? ', ' + m.unread + ' okunmamış' : '') + ')'

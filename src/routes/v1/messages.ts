@@ -7,6 +7,7 @@ import { requireFeature } from '../../lib/features.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import type { AccountService } from '../../services/accounts.js'
 import { decodeCursor, encodeCursor, type MessageStore } from '../../services/messages.js'
+import { QuotaExceededError } from '../../services/quota.js'
 import type { AppEnv } from '../../types.js'
 
 /** JMAP keyword syntax (RFC 8621 4.1.1): 1-255 printable ASCII except `( ) { ] % * " \`. */
@@ -130,10 +131,18 @@ export function v1MessageRoutes(
         const raw = Buffer.from(await c.req.arrayBuffer())
         if (raw.length === 0) throw new ApiError(400, 'validation_error', 'Message is empty')
         const mailbox = await store.resolveMailbox(account.id, q.mailbox)
-        const message = await store.deliver(account.id, raw, {
-          mailboxIds: [mailbox.id],
-          keywords: q.keywords,
-        })
+        const message = await store
+          .deliver(account.id, raw, {
+            mailboxIds: [mailbox.id],
+            keywords: q.keywords,
+            enforceQuota: true,
+          })
+          .catch((err) => {
+            if (err instanceof QuotaExceededError) {
+              throw new ApiError(507, 'over_quota', err.message, { scope: err.scope })
+            }
+            throw err
+          })
         return c.json({ message: serializeMessage(message, [mailbox.id]) }, 201)
       },
     )

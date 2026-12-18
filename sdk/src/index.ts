@@ -100,6 +100,14 @@ export interface Account {
   forwarding: { to: string[]; keep_copy: boolean }
   /** `local+tag@` reaches this account and it may send as it. */
   plus_addressing: boolean
+  /** Storage use; the limit is set by the service admin (default 1 GiB). */
+  quota: {
+    limit_bytes: number
+    /** The account's own limit; null follows the app default. */
+    quota_bytes: number | null
+    used_bytes: number
+    message_count: number
+  }
   created_at: string
   updated_at: string
 }

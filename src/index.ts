@@ -31,6 +31,7 @@ import { AppService } from './services/apps.js'
 import { MessageStore } from './services/messages.js'
 import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
+import { QuotaService } from './services/quota.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
 import { createSubmissionSmtp } from './smtp/submission.js'
@@ -108,6 +109,7 @@ const smtp =
         spam: rspamd,
         forwarding: { forwarder, srs },
         tlsReportAddress: `${TLS_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
+        quota: new QuotaService(db, logger),
         ipLimits: {
           maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
           connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,

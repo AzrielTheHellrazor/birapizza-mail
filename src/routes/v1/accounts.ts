@@ -68,7 +68,7 @@ export function v1AccountRoutes(
       })
       return c.json(
         {
-          account: serializeAccount(account),
+          account: serializeAccount(account, c.get('app')),
           ...(generatedPassword ? { password: generatedPassword } : {}),
         },
         201,
@@ -79,11 +79,17 @@ export function v1AccountRoutes(
       const rows = await accounts.list(c.get('app'), { limit: q.limit + 1, after: q.cursor })
       const page = rows.slice(0, q.limit)
       const next = rows.length > q.limit ? page.at(-1)?.address : undefined
-      return c.json({ accounts: page.map(serializeAccount), next_cursor: next ?? null })
+      return c.json({
+        accounts: page.map((a) => serializeAccount(a, c.get('app'))),
+        next_cursor: next ?? null,
+      })
     })
     .get('/:id', async (c) =>
       c.json({
-        account: serializeAccount(await accounts.get(c.get('app'), id(c.req.param('id')))),
+        account: serializeAccount(
+          await accounts.get(c.get('app'), id(c.req.param('id'))),
+          c.get('app'),
+        ),
       }),
     )
     .patch('/:id', async (c) => {
@@ -98,7 +104,7 @@ export function v1AccountRoutes(
             : body.forwarding && { to: body.forwarding.to, keepCopy: body.forwarding.keep_copy },
         plusAddressing: body.plus_addressing,
       })
-      return c.json({ account: serializeAccount(account) })
+      return c.json({ account: serializeAccount(account, c.get('app')) })
     })
     .delete('/:id', async (c) => {
       await accounts.delete(c.get('app'), id(c.req.param('id')))

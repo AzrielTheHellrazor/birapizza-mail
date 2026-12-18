@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { MailAccount } from '../db/schema.js'
-import { CORE, type JmapLimits, MAIL, SUBMISSION } from './types.js'
+import { CORE, type JmapLimits, MAIL, QUOTA, SUBMISSION } from './types.js'
 
 export const EMAIL_SORT_OPTIONS = [
   'receivedAt',
@@ -26,6 +26,7 @@ export function sessionResource(
       [CORE]: { ...limits, collationAlgorithms: ['i;ascii-casemap', 'i;unicode-casemap'] },
       [MAIL]: {},
       [SUBMISSION]: {},
+      [QUOTA]: {},
     },
     accounts: {
       [id]: {
@@ -43,10 +44,11 @@ export function sessionResource(
             mayCreateTopLevelMailbox: true,
           },
           [SUBMISSION]: { maxDelayedSend: 0, submissionExtensions: {} },
+          [QUOTA]: {},
         },
       },
     },
-    primaryAccounts: { [CORE]: id, [MAIL]: id, [SUBMISSION]: id },
+    primaryAccounts: { [CORE]: id, [MAIL]: id, [SUBMISSION]: id, [QUOTA]: id },
     username: account.address,
     apiUrl: `${baseUrl}/jmap/api`,
     downloadUrl: `${baseUrl}/jmap/download/{accountId}/{blobId}/{name}?accept={type}`,
