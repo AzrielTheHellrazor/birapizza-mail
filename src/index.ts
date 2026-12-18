@@ -13,12 +13,14 @@ import { ImapStore } from './imap/store.js'
 import { AccountAuthenticator } from './jmap/auth.js'
 import { PushHub } from './jmap/push.js'
 import { setBaseDomain } from './lib/base-domain.js'
+import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
 import { TlsFiles } from './lib/tls-files.js'
 import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
 import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
 import { ReputationGuard } from './outbound/guard.js'
+import { MtaStsResolver } from './outbound/mta-sts.js'
 import { dnsMxResolver } from './outbound/mx.js'
 import { OutboundQueue } from './outbound/queue.js'
 import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
@@ -104,6 +106,7 @@ const smtp =
         authChecks: config.SMTP_INBOUND_AUTH ? {} : undefined,
         spam: rspamd,
         forwarding: { forwarder, srs },
+        tlsReportAddress: `${TLS_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
         ipLimits: {
           maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
           connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
@@ -205,6 +208,7 @@ const worker = config.OUTBOUND_ENABLED
       concurrency: config.OUTBOUND_CONCURRENCY,
       ipv4Only: config.OUTBOUND_IPV4_ONLY,
       alerter,
+      mtaSts: { resolver: new MtaStsResolver(), enforce: config.OUTBOUND_MTA_STS },
       throttle: new Throttle(db, {
         warmupStart: config.WARMUP_START ? new Date(`${config.WARMUP_START}T00:00:00Z`) : null,
         schedule: config.WARMUP_SCHEDULE
