@@ -4,6 +4,7 @@ import type { App, MailAccount, Message } from '../db/schema.js'
 import type { AccountAuthenticator } from '../jmap/auth.js'
 import type { PushHub } from '../jmap/push.js'
 import type { Logger } from '../lib/logger.js'
+import { QuotaExceededError } from '../services/quota.js'
 import { type ParsedMessage, parseMessage } from '../store/parse.js'
 import {
   bodyStructure,
@@ -122,6 +123,7 @@ interface FetchItem {
     | 'BODY'
     | 'BODYSTRUCTURE'
     | 'SECTION'
+    | 'MODSEQ'
   section?: Section
   partial?: [number, number]
   peek?: boolean
@@ -138,6 +140,12 @@ export class ImapSession {
   private account: MailAccount | null = null
   private app: App | null = null
   private selected: Selected | null = null
+  /** SEARCHRES: UIDs saved by SEARCH RETURN (SAVE), used as `$` in sequence sets. */
+  private savedUids: number[] = []
+  /** CONDSTORE is on: FETCH responses carry MODSEQ (RFC 7162 3.1). */
+  private condstore = false
+  /** QRESYNC is on (ENABLE QRESYNC): expunges are reported as VANISHED. */
+  private qresync = false
   private readonly reader: CommandReader
   private chain: Promise<void> = Promise.resolve()
   private idle: { tag: string; unsubscribe: (() => void) | null; timer: NodeJS.Timeout } | null =
@@ -182,7 +190,27 @@ export class ImapSession {
       if (this.tlsActive || this.o.allowInsecureAuth) caps.push('AUTH=PLAIN')
       else caps.push('LOGINDISABLED')
     } else {
-      caps.push('IDLE', 'UIDPLUS', 'MOVE', 'NAMESPACE', 'UNSELECT', 'CHILDREN', 'SPECIAL-USE')
+      caps.push(
+        'IDLE',
+        'UIDPLUS',
+        'MOVE',
+        'NAMESPACE',
+        'UNSELECT',
+        'CHILDREN',
+        'SPECIAL-USE',
+        'CREATE-SPECIAL-USE',
+        'LIST-EXTENDED',
+        'LIST-STATUS',
+        'STATUS=SIZE',
+        'ESEARCH',
+        'SEARCHRES',
+        'SORT',
+        'SORT=DISPLAY',
+        'CONDSTORE',
+        'QRESYNC',
+        'QUOTA',
+        'QUOTA=RES-STORAGE',
+      )
     }
     return caps
   }
@@ -272,7 +300,7 @@ export class ImapSession {
         if (sub?.t !== 'atom') throw new ImapSyntaxError('Missing UID command')
         name = sub.v.toUpperCase()
         uid = true
-        if (!['FETCH', 'STORE', 'SEARCH', 'COPY', 'MOVE', 'EXPUNGE'].includes(name)) {
+        if (!['FETCH', 'STORE', 'SEARCH', 'SORT', 'COPY', 'MOVE', 'EXPUNGE'].includes(name)) {
           throw new ImapSyntaxError(`UID ${name} is not supported`)
         }
       }
@@ -324,10 +352,22 @@ export class ImapSession {
       case 'ID':
         this.write(`* ID ("name" "biramail")\r\n${tag} OK ID completed\r\n`)
         return
-      case 'ENABLE':
+      case 'ENABLE': {
         this.need('auth', 'selected')
-        this.write(`* ENABLED\r\n${tag} OK ENABLE completed\r\n`)
+        const enabled: string[] = []
+        for (const t of args) {
+          const ext = astring(t).toUpperCase()
+          if (ext === 'CONDSTORE' || ext === 'QRESYNC') {
+            this.condstore = true
+            if (ext === 'QRESYNC') this.qresync = true
+            if (!enabled.includes(ext)) enabled.push(ext)
+          }
+        }
+        this.write(
+          `* ENABLED${enabled.map((e) => ` ${e}`).join('')}\r\n${tag} OK ENABLE completed\r\n`,
+        )
         return
+      }
       case 'STARTTLS':
         return this.startTls(tag)
       case 'LOGIN':
@@ -353,11 +393,13 @@ export class ImapSession {
         return this.status(tag, args)
       case 'SELECT':
       case 'EXAMINE':
-        return this.select(tag, mailboxArg(args[0]), name === 'EXAMINE')
-      case 'CREATE':
-        await this.o.store.createMailbox(this.acct().id, mailboxArg(args[0]))
+        return this.select(tag, mailboxArg(args[0]), name === 'EXAMINE', args[1])
+      case 'CREATE': {
+        const role = createUseRole(args[1])
+        await this.o.store.createMailbox(this.acct().id, mailboxArg(args[0]), role)
         this.write(`${tag} OK CREATE completed\r\n`)
         return
+      }
       case 'DELETE': {
         const path = mailboxArg(args[0])
         if (this.selected && normalizePath(this.selected.box.path) === normalizePath(path)) {
@@ -373,6 +415,23 @@ export class ImapSession {
         return
       case 'APPEND':
         return this.append(tag, args)
+      case 'GETQUOTAROOT': {
+        // One quota root, "", covering the whole account (RFC 9208 4.3).
+        const box = await this.o.store.findMailbox(this.acct().id, mailboxArg(args[0]))
+        if (!box) throw new ImapError('No such mailbox', 'NONEXISTENT')
+        this.write(
+          `* QUOTAROOT ${quote(encodeMutf7(box.path))} ""\r\n${await this.quotaLine()}${tag} OK GETQUOTAROOT completed\r\n`,
+        )
+        return
+      }
+      case 'GETQUOTA':
+        if (astring(args[0]) !== '') {
+          throw new ImapError('No such quota root', 'NONEXISTENT')
+        }
+        this.write(`${await this.quotaLine()}${tag} OK GETQUOTA completed\r\n`)
+        return
+      case 'SETQUOTA':
+        throw new ImapError('Quotas are set by the administrator', 'NOPERM')
       case 'IDLE':
         return this.startIdle(tag)
     }
@@ -404,6 +463,8 @@ export class ImapSession {
         return this.store(tag, uid, args)
       case 'SEARCH':
         return this.search(tag, uid, args)
+      case 'SORT':
+        return this.sort(tag, uid, args)
       case 'COPY':
       case 'MOVE':
         return this.copy(tag, uid, args, name === 'MOVE')
@@ -513,35 +574,68 @@ export class ImapSession {
 
   private async list(tag: string, name: string, args: Token[]) {
     let i = 0
-    // LIST-EXTENDED selection options, e.g. LIST (SPECIAL-USE) "" "*": accepted, ignored.
-    if (args[0]?.t === 'list') i++
+    // LIST-EXTENDED (RFC 5258) selection options before the reference.
+    const select = new Set<string>()
+    if (name === 'LIST' && args[0]?.t === 'list') {
+      for (const t of args[0].v) select.add(astring(t).toUpperCase())
+      i++
+    }
     const reference = decodeMutf7(astring(args[i]))
     const patternTok = args[i + 1]
     const patterns =
       patternTok?.t === 'list'
         ? patternTok.v.map((t) => decodeMutf7(astring(t)))
         : [decodeMutf7(astring(patternTok))]
-    if (patterns.length === 1 && patterns[0] === '') {
+    // Return options: RETURN (SUBSCRIBED CHILDREN SPECIAL-USE STATUS (...)).
+    const ret = new Set<string>()
+    let statusItems: Token | undefined
+    const retTok = args[i + 2]
+    if (name === 'LIST' && retTok?.t === 'atom' && retTok.v.toUpperCase() === 'RETURN') {
+      const opts = args[i + 3]
+      if (opts?.t !== 'list') throw new ImapSyntaxError('Expected return options')
+      for (let k = 0; k < opts.v.length; k++) {
+        const o = astring(opts.v[k]).toUpperCase()
+        ret.add(o)
+        if (o === 'STATUS') {
+          statusItems = opts.v[k + 1]
+          if (statusItems?.t !== 'list') throw new ImapSyntaxError('Expected status items')
+          k++
+        }
+      }
+    }
+    if (patterns.length === 1 && patterns[0] === '' && select.size === 0) {
       this.write(`* ${name} (\\Noselect) "${DELIMITER}" ""\r\n${tag} OK ${name} completed\r\n`)
       return
     }
     const boxes = await this.o.store.listMailboxes(this.acct().id)
     const regexes = patterns.map((p) => patternRegex(reference + p))
+    // Every mailbox is subscribed; SPECIAL-USE selection lists only special mailboxes.
+    const onlySpecial = select.has('SPECIAL-USE')
     for (const b of boxes) {
       if (!regexes.some((r) => r.test(b.path))) continue
+      if (onlySpecial && !b.specialUse) continue
       const attrs = [b.hasChildren ? '\\HasChildren' : '\\HasNoChildren']
+      if (select.has('SUBSCRIBED') || ret.has('SUBSCRIBED')) attrs.push('\\Subscribed')
       if (b.specialUse) attrs.push(b.specialUse)
-      this.write(`* ${name} (${attrs.join(' ')}) "${DELIMITER}" ${quote(encodeMutf7(b.path))}\r\n`)
+      const mbox = quote(encodeMutf7(b.path))
+      this.write(`* ${name} (${attrs.join(' ')}) "${DELIMITER}" ${mbox}\r\n`)
+      // LIST-STATUS (RFC 5819): a STATUS response right after each listed mailbox.
+      if (statusItems?.t === 'list') {
+        this.write(`* STATUS ${mbox} (${(await this.statusItems(b, statusItems)).join(' ')})\r\n`)
+      }
     }
     this.write(`${tag} OK ${name} completed\r\n`)
   }
 
-  private async status(tag: string, args: Token[]) {
-    const path = mailboxArg(args[0])
-    const items = args[1]
-    if (items?.t !== 'list') throw new ImapSyntaxError('Expected status items')
-    const box = await this.o.store.findMailbox(this.acct().id, path)
-    if (!box) throw new ImapError('No such mailbox', 'NONEXISTENT')
+  /** `* QUOTA "" (STORAGE used limit)`, in units of 1024 octets (RFC 9208 5.1). */
+  private async quotaLine(): Promise<string> {
+    const q = await this.o.store.quota(this.acct().id)
+    const kb = (n: number) => Math.ceil(n / 1024)
+    return `* QUOTA "" (STORAGE ${kb(q.usedBytes)} ${Math.floor(q.limitBytes / 1024)})\r\n`
+  }
+
+  private async statusItems(box: ImapMailbox, items: Token): Promise<string[]> {
+    if (items.t !== 'list') throw new ImapSyntaxError('Expected status items')
     const st = await this.o.store.status(box.id)
     const out: string[] = []
     for (const it of items.v) {
@@ -552,32 +646,76 @@ export class ImapSession {
       else if (n === 'UIDVALIDITY') out.push(`UIDVALIDITY ${box.uidValidity}`)
       else if (n === 'UNSEEN') out.push(`UNSEEN ${st.unseen}`)
       else if (n === 'SIZE') out.push(`SIZE ${st.size}`)
+      else if (n === 'DELETED') out.push(`DELETED ${st.deleted}`)
+      else if (n === 'DELETED-STORAGE')
+        out.push(`DELETED-STORAGE ${Math.ceil(st.deletedSize / 1024)}`)
       else throw new ImapSyntaxError(`Unknown status item ${n}`)
     }
+    return out
+  }
+
+  private async status(tag: string, args: Token[]) {
+    const path = mailboxArg(args[0])
+    const items = args[1]
+    if (items?.t !== 'list') throw new ImapSyntaxError('Expected status items')
+    const box = await this.o.store.findMailbox(this.acct().id, path)
+    if (!box) throw new ImapError('No such mailbox', 'NONEXISTENT')
+    const out = await this.statusItems(box, items)
     this.write(
       `* STATUS ${quote(encodeMutf7(box.path))} (${out.join(' ')})\r\n${tag} OK STATUS completed\r\n`,
     )
   }
 
-  private async select(tag: string, path: string, readOnly: boolean) {
+  private async select(tag: string, path: string, readOnly: boolean, params?: Token) {
     // A failed SELECT leaves no mailbox selected (RFC 3501 6.3.1).
     this.selected = null
     this.state = 'auth'
+    // SELECT box (CONDSTORE) or (QRESYNC (uidvalidity modseq [known-uids])) (RFC 7162 3.1.8, 3.2.5).
+    let qr: { uidValidity: number; modseq: number; known: [number, number][] | null } | null = null
+    if (params?.t === 'list') {
+      for (let k = 0; k < params.v.length; k++) {
+        const p = astring(params.v[k]).toUpperCase()
+        if (p === 'CONDSTORE') this.condstore = true
+        else if (p === 'QRESYNC') {
+          if (!this.qresync) throw new ImapSyntaxError('ENABLE QRESYNC first')
+          const q = params.v[k + 1]
+          if (q?.t !== 'list' || q.v.length < 2) throw new ImapSyntaxError('Bad QRESYNC parameters')
+          const known = q.v[2] ? parseSequenceSet(astring(q.v[2]), 2 ** 32 - 1) : null
+          qr = { uidValidity: Number(astring(q.v[0])), modseq: Number(astring(q.v[1])), known }
+          k++
+        } else throw new ImapSyntaxError(`Unknown SELECT parameter ${p}`)
+      }
+    }
     const box = await this.o.store.findMailbox(this.acct().id, path)
     if (!box) throw new ImapError('No such mailbox', 'NONEXISTENT')
     const entries = await this.o.store.entries(box.id)
     const uidNext = await this.o.store.uidNext(box.id)
+    const highest = await this.o.store.highestModseq(box.id)
     this.selected = { box, readOnly, entries }
     this.state = 'selected'
     const firstUnseen = entries.findIndex((e) => !e.keywords.includes('$seen'))
-    this.write(
+    let out =
       `* FLAGS ${SYSTEM_FLAGS}\r\n` +
-        `* OK [PERMANENTFLAGS (${readOnly ? '' : PERMANENT_FLAGS.join(' ')})] Flags permitted\r\n` +
-        `* ${entries.length} EXISTS\r\n* 0 RECENT\r\n` +
-        (firstUnseen >= 0 ? `* OK [UNSEEN ${firstUnseen + 1}] First unseen\r\n` : '') +
-        `* OK [UIDVALIDITY ${box.uidValidity}] UIDs valid\r\n` +
-        `* OK [UIDNEXT ${uidNext}] Predicted next UID\r\n` +
-        `${tag} OK [${readOnly ? 'READ-ONLY' : 'READ-WRITE'}] ${readOnly ? 'EXAMINE' : 'SELECT'} completed\r\n`,
+      `* OK [PERMANENTFLAGS (${readOnly ? '' : PERMANENT_FLAGS.join(' ')})] Flags permitted\r\n` +
+      `* ${entries.length} EXISTS\r\n* 0 RECENT\r\n` +
+      (firstUnseen >= 0 ? `* OK [UNSEEN ${firstUnseen + 1}] First unseen\r\n` : '') +
+      `* OK [UIDVALIDITY ${box.uidValidity}] UIDs valid\r\n` +
+      `* OK [UIDNEXT ${uidNext}] Predicted next UID\r\n` +
+      `* OK [HIGHESTMODSEQ ${highest}] Highest\r\n`
+    if (qr && qr.uidValidity === box.uidValidity) {
+      const known = qr.known
+      const gone = (await this.o.store.vanishedSince(box.id, qr.modseq)).filter(
+        (u) => !known || inRanges(u, known),
+      )
+      if (gone.length) out += `* VANISHED (EARLIER) ${uidSet(gone)}\r\n`
+      entries.forEach((e, i) => {
+        if (e.modseq > qr.modseq) {
+          out += `* ${i + 1} FETCH (UID ${e.uid} FLAGS ${flagList(e.keywords)} MODSEQ (${e.modseq}))\r\n`
+        }
+      })
+    }
+    this.write(
+      `${out}${tag} OK [${readOnly ? 'READ-ONLY' : 'READ-WRITE'}] ${readOnly ? 'EXAMINE' : 'SELECT'} completed\r\n`,
     )
   }
 
@@ -592,19 +730,28 @@ export class ImapSession {
     const byUid = new Map(fresh.map((e) => [e.uid, e]))
     let out = ''
     if (allowExpunge) {
+      const vanished: number[] = []
       for (let i = 0; i < sel.entries.length; ) {
         const e = sel.entries[i] as MailboxEntry
         if (!byUid.has(e.uid)) {
-          out += `* ${i + 1} EXPUNGE\r\n`
+          if (this.qresync) vanished.push(e.uid)
+          else out += `* ${i + 1} EXPUNGE\r\n`
           sel.entries.splice(i, 1)
         } else i++
       }
+      if (vanished.length) out += `* VANISHED ${uidSet(vanished)}\r\n`
     }
     sel.entries.forEach((e, i) => {
       const now = byUid.get(e.uid)
-      if (now && now.keywords.join(' ') !== e.keywords.join(' ')) {
-        e.keywords = now.keywords
-        out += `* ${i + 1} FETCH (FLAGS ${flagList(e.keywords)})\r\n`
+      if (!now) return
+      const flagsChanged = now.keywords.join(' ') !== e.keywords.join(' ')
+      e.keywords = now.keywords
+      const modseqChanged = now.modseq !== e.modseq
+      e.modseq = now.modseq
+      if (flagsChanged || (this.condstore && modseqChanged)) {
+        const uidPart = this.condstore ? `UID ${e.uid} ` : ''
+        const mod = this.condstore ? ` MODSEQ (${e.modseq})` : ''
+        out += `* ${i + 1} FETCH (${uidPart}FLAGS ${flagList(e.keywords)}${mod})\r\n`
       }
     })
     const last = sel.entries.length ? (sel.entries[sel.entries.length - 1] as MailboxEntry).uid : 0
@@ -622,6 +769,11 @@ export class ImapSession {
   private resolve(tok: Token | undefined, uid: boolean): MailboxEntry[] {
     const sel = this.sel()
     if (tok?.t !== 'atom') throw new ImapSyntaxError('Expected a sequence set')
+    if (tok.v === '$') {
+      // SEARCHRES: the result of the last SEARCH RETURN (SAVE).
+      const saved = new Set(this.savedUids)
+      return sel.entries.filter((e) => saved.has(e.uid))
+    }
     if (uid) {
       const max = sel.entries.length ? (sel.entries[sel.entries.length - 1] as MailboxEntry).uid : 0
       if (tok.v === '*' && max === 0) return []
@@ -642,10 +794,43 @@ export class ImapSession {
   }
 
   private async fetch(tag: string, uid: boolean, args: Token[]) {
-    const targets = this.resolve(args[0], uid)
+    let targets = this.resolve(args[0], uid)
     const items = parseFetchItems(args[1])
     if (uid && !items.some((i) => i.kind === 'UID')) items.unshift({ kind: 'UID' })
     const sel = this.sel()
+    // FETCH modifiers: (CHANGEDSINCE modseq [VANISHED]) (RFC 7162 3.1.4.1, 3.2.6).
+    const mods = args[2]
+    if (mods?.t === 'list') {
+      let since: number | null = null
+      let vanished = false
+      for (let k = 0; k < mods.v.length; k++) {
+        const m = astring(mods.v[k]).toUpperCase()
+        if (m === 'CHANGEDSINCE') {
+          since = Number(astring(mods.v[++k]))
+          if (!Number.isSafeInteger(since) || since < 0)
+            throw new ImapSyntaxError('Bad mod-sequence')
+        } else if (m === 'VANISHED') vanished = true
+        else throw new ImapSyntaxError(`Unknown FETCH modifier ${m}`)
+      }
+      if (since === null) throw new ImapSyntaxError('VANISHED needs CHANGEDSINCE')
+      if (vanished && (!uid || !this.qresync)) {
+        throw new ImapSyntaxError('VANISHED needs UID FETCH and QRESYNC')
+      }
+      this.condstore = true
+      const changedSince = since
+      if (vanished && args[0]?.t === 'atom') {
+        const max = 2 ** 32 - 1
+        const ranges =
+          args[0].v === '$' ? null : parseSequenceSet(args[0].v.replace(/\*/g, String(max)), max)
+        const gone = (await this.o.store.vanishedSince(sel.box.id, changedSince)).filter(
+          (u) => !ranges || inRanges(u, ranges),
+        )
+        if (gone.length) this.write(`* VANISHED (EARLIER) ${uidSet(gone)}\r\n`)
+      }
+      targets = targets.filter((e) => e.modseq > changedSince)
+    }
+    if (items.some((i) => i.kind === 'MODSEQ')) this.condstore = true
+    else if (this.condstore) items.push({ kind: 'MODSEQ' })
     const needsRaw = items.some((i) =>
       ['ENVELOPE', 'BODY', 'BODYSTRUCTURE', 'SECTION'].includes(i.kind),
     )
@@ -705,6 +890,9 @@ export class ImapSession {
         case 'FLAGS':
           add('FLAGS', flagList(e.keywords))
           break
+        case 'MODSEQ':
+          add('MODSEQ', `(${e.modseq})`)
+          break
         case 'INTERNALDATE':
           add('INTERNALDATE', `"${internalDate(m.receivedAt)}"`)
           break
@@ -743,11 +931,31 @@ export class ImapSession {
   private async store(tag: string, uid: boolean, args: Token[]) {
     const sel = this.sel()
     if (sel.readOnly) throw new ImapError('Mailbox is read-only', 'READ-ONLY')
-    const targets = this.resolve(args[0], uid)
-    const op = astring(args[1]).toUpperCase()
+    let targets = this.resolve(args[0], uid)
+    let rest = args.slice(1)
+    // STORE set (UNCHANGEDSINCE modseq) FLAGS ... (RFC 7162 3.1.3)
+    let modified: MailboxEntry[] = []
+    if (rest[0]?.t === 'list') {
+      const mods = rest[0].v
+      if (astring(mods[0]).toUpperCase() !== 'UNCHANGEDSINCE') {
+        throw new ImapSyntaxError('Unknown STORE modifier')
+      }
+      const limit = Number(astring(mods[1]))
+      if (!Number.isSafeInteger(limit) || limit < 0) throw new ImapSyntaxError('Bad mod-sequence')
+      this.condstore = true
+      const fresh = await this.o.store.modseqs(
+        sel.box.id,
+        targets.map((e) => e.messageId),
+      )
+      for (const e of targets) e.modseq = fresh.get(e.messageId) ?? e.modseq
+      modified = targets.filter((e) => e.modseq > limit)
+      targets = targets.filter((e) => e.modseq <= limit)
+      rest = rest.slice(1)
+    }
+    const op = astring(rest[0]).toUpperCase()
     const m = /^([+-]?)FLAGS(\.SILENT)?$/.exec(op)
     if (!m) throw new ImapSyntaxError('Expected FLAGS, +FLAGS or -FLAGS')
-    const flagToks = args[2]?.t === 'list' ? args[2].v : args.slice(2)
+    const flagToks = rest[1]?.t === 'list' ? rest[1].v : rest.slice(1)
     const keywords: string[] = []
     for (const t of flagToks) {
       const k = keywordOf(astring(t))
@@ -760,17 +968,33 @@ export class ImapSession {
       mode,
       keywords,
     )
+    const modseqs = this.condstore
+      ? await this.o.store.modseqs(
+          sel.box.id,
+          targets.map((e) => e.messageId),
+        )
+      : new Map<string, number>()
     let out = ''
     for (const e of targets) {
       const kw = updated.get(e.messageId)
       if (!kw) continue
       e.keywords = kw
-      if (!m[2])
-        out += `* ${this.seqOf(e)} FETCH (${uid ? `UID ${e.uid} ` : ''}FLAGS ${flagList(kw)})\r\n`
+      e.modseq = modseqs.get(e.messageId) ?? e.modseq
+      const uidPart = uid ? `UID ${e.uid} ` : ''
+      const mod = this.condstore ? `MODSEQ (${e.modseq})` : ''
+      if (!m[2]) {
+        out += `* ${this.seqOf(e)} FETCH (${uidPart}FLAGS ${flagList(kw)}${mod ? ` ${mod}` : ''})\r\n`
+      } else if (mod) {
+        // .SILENT still reports the new mod-sequence (RFC 7162 3.1.3).
+        out += `* ${this.seqOf(e)} FETCH (${uidPart}${mod})\r\n`
+      }
     }
     if (out) this.write(out)
     await this.sync(uid)
-    this.write(`${tag} OK ${uid ? 'UID ' : ''}STORE completed\r\n`)
+    const failed = modified.map((e) => (uid ? e.uid : this.seqOf(e))).sort((a, b) => a - b)
+    this.write(
+      `${tag} OK ${failed.length ? `[MODIFIED ${uidSet(failed)}] ` : ''}${uid ? 'UID ' : ''}STORE completed\r\n`,
+    )
   }
 
   private async copy(tag: string, uid: boolean, args: Token[], move: boolean) {
@@ -821,26 +1045,31 @@ export class ImapSession {
     const box = await this.o.store.findMailbox(this.acct().id, path)
     if (!box) throw new ImapError('No such mailbox', 'TRYCREATE')
     if (last.v.length === 0) throw new ImapError('Empty message', 'CANNOT')
-    const newUid = await this.o.store.append(this.acct().id, box.id, last.v, keywords, date)
+    const newUid = await this.o.store
+      .append(this.acct().id, box.id, last.v, keywords, date)
+      .catch((err) => {
+        if (err instanceof QuotaExceededError) throw new ImapError(err.message, 'OVERQUOTA')
+        throw err
+      })
     if (this.selected && this.selected.box.id === box.id) await this.sync(true)
     this.write(`${tag} OK [APPENDUID ${box.uidValidity} ${newUid}] APPEND completed\r\n`)
   }
 
-  private async search(tag: string, uid: boolean, args: Token[]) {
+  /** Matching entries of the selected mailbox, in mailbox order. */
+  private async matching(toks: Token[]): Promise<{ index: number; e: MailboxEntry; m: Message }[]> {
     const sel = this.sel()
-    let toks = args
     if (toks[0]?.t === 'atom' && toks[0].v.toUpperCase() === 'CHARSET') {
       const cs = astring(toks[1]).toUpperCase()
       if (!['UTF-8', 'US-ASCII'].includes(cs))
         throw new ImapError('Unsupported charset', 'BADCHARSET')
       toks = toks.slice(2)
     }
-    const crit = parseSearch(toks, sel.entries.length, sel.entries)
+    const crit = parseSearch(toks, sel.entries.length, sel.entries, this.savedUids)
     const msgs = await this.o.store.loadMessages(
       this.acct().id,
       sel.entries.map((e) => e.messageId),
     )
-    const hits: number[] = []
+    const hits: { index: number; e: MailboxEntry; m: Message }[] = []
     const rawCache = new Map<string, Buffer>()
     const rawOf = async (m: Message) => {
       let r = rawCache.get(m.id)
@@ -856,12 +1085,82 @@ export class ImapSession {
       if (!m) continue
       const content = async () => parseMessage(await rawOf(m))
       if (await matches(crit, { e, m, seq: i + 1, raw: () => rawOf(m), content })) {
-        hits.push(uid ? e.uid : i + 1)
+        hits.push({ index: i, e, m })
       }
     }
-    this.write(`* SEARCH${hits.length ? ` ${hits.join(' ')}` : ''}\r\n`)
+    return hits
+  }
+
+  private async search(tag: string, uid: boolean, args: Token[]) {
+    let toks = args
+    // ESEARCH (RFC 4731) / SEARCHRES (RFC 5182): SEARCH RETURN (MIN MAX COUNT ALL SAVE) ...
+    let ret: Set<string> | null = null
+    if (toks[0]?.t === 'atom' && toks[0].v.toUpperCase() === 'RETURN') {
+      const opts = toks[1]
+      if (opts?.t !== 'list') throw new ImapSyntaxError('Expected return options')
+      ret = new Set(opts.v.map((o) => astring(o).toUpperCase()))
+      if (ret.size === 0) ret.add('ALL')
+      toks = toks.slice(2)
+    }
+    const byModseq = toks.some((t) => t.t === 'atom' && t.v.toUpperCase() === 'MODSEQ')
+    if (byModseq) this.condstore = true
+    const hits = await this.matching(toks)
+    const ids = hits.map((h) => (uid ? h.e.uid : h.index + 1))
+    // With a MODSEQ key the answer carries the highest mod-sequence of the hits (RFC 7162 3.1.5).
+    const top = byModseq && hits.length ? Math.max(...hits.map((h) => h.e.modseq)) : null
+    if (ret?.has('SAVE')) this.savedUids = hits.map((h) => h.e.uid)
+    if (!ret) {
+      this.write(
+        `* SEARCH${ids.length ? ` ${ids.join(' ')}` : ''}${top !== null ? ` (MODSEQ ${top})` : ''}\r\n`,
+      )
+    } else if (ret.size > 1 || !ret.has('SAVE')) {
+      const parts = [`(TAG ${quote(tag)})`]
+      if (uid) parts.push('UID')
+      if (ret.has('MIN') && ids.length) parts.push(`MIN ${Math.min(...ids)}`)
+      if (ret.has('MAX') && ids.length) parts.push(`MAX ${Math.max(...ids)}`)
+      if (ret.has('ALL') && ids.length) parts.push(`ALL ${uidSet([...ids].sort((a, b) => a - b))}`)
+      if (ret.has('COUNT')) parts.push(`COUNT ${ids.length}`)
+      if (top !== null) parts.push(`MODSEQ ${top}`)
+      this.write(`* ESEARCH ${parts.join(' ')}\r\n`)
+    }
     await this.sync(uid)
     this.write(`${tag} OK ${uid ? 'UID ' : ''}SEARCH completed\r\n`)
+  }
+
+  /** SORT (RFC 5256, with DISPLAY from RFC 5957): SORT (criteria) charset search-keys. */
+  private async sort(tag: string, uid: boolean, args: Token[]) {
+    const critTok = args[0]
+    if (critTok?.t !== 'list' || critTok.v.length === 0) {
+      throw new ImapSyntaxError('Expected sort criteria')
+    }
+    const keys: { key: string; reverse: boolean }[] = []
+    let reverse = false
+    for (const t of critTok.v) {
+      const k = astring(t).toUpperCase()
+      if (k === 'REVERSE') {
+        reverse = true
+        continue
+      }
+      if (!SORT_KEYS.has(k)) throw new ImapSyntaxError(`Unknown sort key ${k}`)
+      keys.push({ key: k, reverse })
+      reverse = false
+    }
+    // The charset is required by SORT; CHARSET is not spelled out.
+    const hits = await this.matching([
+      { t: 'atom', v: 'CHARSET' } as Token,
+      ...(args.slice(1) as Token[]),
+    ])
+    const sorted = [...hits].sort((a, b) => {
+      for (const { key, reverse } of keys) {
+        const c = compareSort(key, a, b)
+        if (c !== 0) return reverse ? -c : c
+      }
+      return a.index - b.index // ties: mailbox order (RFC 5256 3)
+    })
+    const ids = sorted.map((h) => (uid ? h.e.uid : h.index + 1))
+    this.write(`* SORT${ids.length ? ` ${ids.join(' ')}` : ''}\r\n`)
+    await this.sync(uid)
+    this.write(`${tag} OK ${uid ? 'UID ' : ''}SORT completed\r\n`)
   }
 
   // ------------------------------------------------------------------ IDLE
@@ -899,6 +1198,90 @@ export class ImapSession {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/** CREATE-SPECIAL-USE (RFC 6154 3): CREATE name (USE (\\Archive)) -> mailbox role. */
+const USE_ROLES: Record<string, string> = {
+  '\\ARCHIVE': 'archive',
+  '\\DRAFTS': 'drafts',
+  '\\JUNK': 'junk',
+  '\\SENT': 'sent',
+  '\\TRASH': 'trash',
+}
+
+function createUseRole(tok: Token | undefined): string | undefined {
+  if (!tok) return undefined
+  if (tok.t !== 'list') throw new ImapSyntaxError('Expected CREATE parameters')
+  let role: string | undefined
+  for (let i = 0; i < tok.v.length; i++) {
+    if (astring(tok.v[i]).toUpperCase() !== 'USE') continue
+    const uses = tok.v[i + 1]
+    if (uses?.t !== 'list') throw new ImapSyntaxError('Expected USE attributes')
+    if (uses.v.length !== 1) throw new ImapError('One special use per mailbox', 'USEATTR')
+    const found = USE_ROLES[astring(uses.v[0]).toUpperCase()]
+    if (!found) throw new ImapError('Unsupported special use', 'USEATTR')
+    role = found
+    i++
+  }
+  return role
+}
+
+const SORT_KEYS = new Set([
+  'ARRIVAL',
+  'CC',
+  'DATE',
+  'FROM',
+  'SIZE',
+  'SUBJECT',
+  'TO',
+  'DISPLAYFROM',
+  'DISPLAYTO',
+])
+
+/** RFC 5256 base subject: no Re:/Fwd: prefixes or [fwd] wrappers, lowercase. */
+export function baseSubject(subject: string | null): string {
+  let s = (subject ?? '').replace(/\s+/g, ' ').trim()
+  for (let prev = ''; prev !== s; ) {
+    prev = s
+    s = s
+      .replace(/^(?:\[[^\]]*\]\s*)?(?:re|fw|fwd)\s*(?:\[[^\]]*\])?\s*:\s*/i, '')
+      .replace(/^\[fwd:\s*(.*)\]$/i, '$1')
+      .replace(/\s*\(fwd\)$/i, '')
+      .trim()
+  }
+  return s.toLowerCase()
+}
+
+type SortHit = { index: number; e: MailboxEntry; m: Message }
+
+const mailboxOf = (a: { email?: string | null }[] | null | undefined) =>
+  (a?.[0]?.email ?? '').split('@')[0]?.toLowerCase() ?? ''
+const displayOf = (a: { name?: string | null; email?: string | null }[] | null | undefined) =>
+  (a?.[0]?.name || a?.[0]?.email || '').toLowerCase()
+
+function compareSort(key: string, a: SortHit, b: SortHit): number {
+  const cmp = (x: string | number, y: string | number) => (x < y ? -1 : x > y ? 1 : 0)
+  switch (key) {
+    case 'ARRIVAL':
+      return cmp(a.m.receivedAt.getTime(), b.m.receivedAt.getTime())
+    case 'DATE':
+      return cmp((a.m.sentAt ?? a.m.receivedAt).getTime(), (b.m.sentAt ?? b.m.receivedAt).getTime())
+    case 'SIZE':
+      return cmp(a.m.size, b.m.size)
+    case 'SUBJECT':
+      return cmp(baseSubject(a.m.subject), baseSubject(b.m.subject))
+    case 'FROM':
+      return cmp(mailboxOf(a.m.from), mailboxOf(b.m.from))
+    case 'TO':
+      return cmp(mailboxOf(a.m.to), mailboxOf(b.m.to))
+    case 'CC':
+      return cmp(mailboxOf(a.m.cc), mailboxOf(b.m.cc))
+    case 'DISPLAYFROM':
+      return cmp(displayOf(a.m.from), displayOf(b.m.from))
+    case 'DISPLAYTO':
+      return cmp(displayOf(a.m.to), displayOf(b.m.to))
+  }
+  return 0
+}
 
 function mailboxArg(tok: Token | undefined): string {
   return decodeMutf7(astring(tok))
@@ -949,6 +1332,7 @@ function parseFetchItem(raw: string): FetchItem {
     case 'ENVELOPE':
     case 'BODY':
     case 'BODYSTRUCTURE':
+    case 'MODSEQ':
       return { kind: up }
     case 'RFC822':
       return { kind: 'SECTION', section: { path: [], kind: '', fields: [] }, label: 'RFC822' }
@@ -1021,6 +1405,7 @@ type Crit =
   | { op: 'body'; text: string; whole: boolean }
   | { op: 'seq'; ranges: [number, number][] }
   | { op: 'uid'; ranges: [number, number][] }
+  | { op: 'modseq'; min: number }
 
 interface Ctx {
   e: MailboxEntry
@@ -1032,7 +1417,12 @@ interface Ctx {
 
 const dayOf = (d: Date) => Math.floor(d.getTime() / 86_400_000)
 
-function parseSearch(tokens: Token[], count: number, entries: MailboxEntry[]): Crit {
+function parseSearch(
+  tokens: Token[],
+  count: number,
+  entries: MailboxEntry[],
+  savedUids: number[] = [],
+): Crit {
   let i = 0
   const maxUid = entries.length ? (entries[entries.length - 1] as MailboxEntry).uid : 0
   const str = () => {
@@ -1116,6 +1506,18 @@ function parseSearch(tokens: Token[], count: number, entries: MailboxEntry[]): C
         const set = str()
         return { op: 'uid', ranges: maxUid ? parseSequenceSet(set, maxUid) : [] }
       }
+      case '$':
+        return { op: 'uid', ranges: savedUids.map((u) => [u, u] as [number, number]) }
+      case 'MODSEQ': {
+        // MODSEQ [entry-name entry-type] mod-sequence (RFC 7162 3.1.5); entries are ignored.
+        let v = str()
+        if (!/^\d+$/.test(v)) {
+          str()
+          v = str()
+        }
+        if (!/^\d+$/.test(v)) throw new ImapSyntaxError('Bad mod-sequence')
+        return { op: 'modseq', min: Number(v) }
+      }
       default:
         if (/^[0-9*:,]+$/.test(key))
           return { op: 'seq', ranges: count ? parseSequenceSet(key, count) : [] }
@@ -1184,5 +1586,7 @@ async function matches(c: Crit, x: Ctx): Promise<boolean> {
       return inRanges(x.seq, c.ranges)
     case 'uid':
       return inRanges(x.e.uid, c.ranges)
+    case 'modseq':
+      return x.e.modseq >= c.min
   }
 }

@@ -1,8 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type Mailbox, type Message, mailboxes, messageMailboxes, messages } from '../db/schema.js'
+import {
+  imapExpunged,
+  type Mailbox,
+  type Message,
+  mailboxes,
+  messageMailboxes,
+  messages,
+} from '../db/schema.js'
 import { type MessageStore, normalizeKeywords } from '../services/messages.js'
+import { QuotaService } from '../services/quota.js'
 
 export const DELIMITER = '/'
 
@@ -62,6 +70,8 @@ export interface MailboxEntry {
   uid: number
   messageId: string
   keywords: string[]
+  /** CONDSTORE mod-sequence (RFC 7162). */
+  modseq: number
 }
 
 export class ImapError extends Error {
@@ -115,12 +125,20 @@ export class ImapStore {
     return all.find((m) => normalizePath(m.path) === want) ?? null
   }
 
-  async createMailbox(accountId: string, path: string): Promise<void> {
+  /** Creates a mailbox; `role` is a special use (CREATE-SPECIAL-USE) for the last level. */
+  async createMailbox(accountId: string, path: string, role?: string): Promise<void> {
     const parts = splitPath(path)
     if (parts.length === 0) throw new ImapError('Bad mailbox name', 'CANNOT')
     if (normalizePath(path) === 'INBOX') throw new ImapError('INBOX exists', 'ALREADYEXISTS')
     if (await this.findMailbox(accountId, path)) {
       throw new ImapError('Mailbox exists', 'ALREADYEXISTS')
+    }
+    if (role) {
+      const [taken] = await this.db
+        .select({ id: mailboxes.id })
+        .from(mailboxes)
+        .where(and(eq(mailboxes.accountId, accountId), eq(mailboxes.role, role)))
+      if (taken) throw new ImapError('Another mailbox has this special use', 'USEATTR')
     }
     // Missing parents are created too (RFC 3501 6.3.3).
     let parentId: string | null = null
@@ -133,7 +151,13 @@ export class ImapStore {
       }
       const [row]: Mailbox[] = await this.db
         .insert(mailboxes)
-        .values({ accountId, name: parts[i] as string, parentId, sortOrder: 100 })
+        .values({
+          accountId,
+          name: parts[i] as string,
+          parentId,
+          sortOrder: 100,
+          role: i === parts.length - 1 ? (role ?? null) : null,
+        })
         .returning()
       parentId = row?.id ?? null
     }
@@ -199,12 +223,45 @@ export class ImapStore {
         uid: messageMailboxes.uid,
         messageId: messageMailboxes.messageId,
         keywords: messages.keywords,
+        modseq: messageMailboxes.modseq,
       })
       .from(messageMailboxes)
       .innerJoin(messages, eq(messages.id, messageMailboxes.messageId))
       .where(eq(messageMailboxes.mailboxId, mailboxId))
       .orderBy(asc(messageMailboxes.uid))
     return rows
+  }
+
+  /** HIGHESTMODSEQ: the last change (message added, flags changed or removed) in the mailbox. */
+  async highestModseq(mailboxId: string): Promise<number> {
+    const [row] = await this.db.execute<{ m: string }>(sql`
+      select greatest(
+        (select max(modseq) from ${messageMailboxes} where mailbox_id = ${mailboxId}),
+        (select max(modseq) from ${imapExpunged} where mailbox_id = ${mailboxId}),
+        1)::text as m`)
+    return Number(row?.m ?? 1)
+  }
+
+  /** UIDs removed from the mailbox after `modseq` (QRESYNC), ascending. */
+  async vanishedSince(mailboxId: string, modseq: number): Promise<number[]> {
+    const rows = await this.db
+      .select({ uid: imapExpunged.uid })
+      .from(imapExpunged)
+      .where(and(eq(imapExpunged.mailboxId, mailboxId), sql`${imapExpunged.modseq} > ${modseq}`))
+      .orderBy(asc(imapExpunged.uid))
+    return rows.map((r) => r.uid)
+  }
+
+  /** Current mod-sequences of some messages in a mailbox. */
+  async modseqs(mailboxId: string, ids: string[]): Promise<Map<string, number>> {
+    if (ids.length === 0) return new Map()
+    const rows = await this.db
+      .select({ id: messageMailboxes.messageId, modseq: messageMailboxes.modseq })
+      .from(messageMailboxes)
+      .where(
+        and(eq(messageMailboxes.mailboxId, mailboxId), inArray(messageMailboxes.messageId, ids)),
+      )
+    return new Map(rows.map((r) => [r.id, r.modseq]))
   }
 
   async uidNext(mailboxId: string): Promise<number> {
@@ -222,11 +279,25 @@ export class ImapStore {
         messages: sql<number>`count(*)::int`,
         unseen: sql<number>`(count(*) filter (where not ('$seen' = any(${messages.keywords}))))::int`,
         size: sql<string>`coalesce(sum(${messages.size}), 0)::text`,
+        deleted: sql<number>`(count(*) filter (where '$deleted' = any(${messages.keywords})))::int`,
+        deletedSize: sql<string>`coalesce(sum(${messages.size}) filter (where '$deleted' = any(${messages.keywords})), 0)::text`,
       })
       .from(messageMailboxes)
       .innerJoin(messages, eq(messages.id, messageMailboxes.messageId))
       .where(eq(messageMailboxes.mailboxId, mailboxId))
-    return { messages: row?.messages ?? 0, unseen: row?.unseen ?? 0, size: Number(row?.size ?? 0) }
+    return {
+      messages: row?.messages ?? 0,
+      unseen: row?.unseen ?? 0,
+      size: Number(row?.size ?? 0),
+      deleted: row?.deleted ?? 0,
+      deletedSize: Number(row?.deletedSize ?? 0),
+    }
+  }
+
+  /** Storage used by the account and its effective limit (RFC 9208 QUOTA). */
+  async quota(accountId: string): Promise<{ usedBytes: number; limitBytes: number }> {
+    const u = await new QuotaService(this.db).usage(accountId)
+    return { usedBytes: u.usedBytes, limitBytes: u.limitBytes }
   }
 
   async loadMessages(accountId: string, ids: string[]): Promise<Map<string, Message>> {
@@ -377,6 +448,7 @@ export class ImapStore {
       mailboxIds: [mailboxId],
       keywords,
       receivedAt,
+      enforceQuota: true,
     })
     const [row] = await this.db
       .select({ uid: messageMailboxes.uid })

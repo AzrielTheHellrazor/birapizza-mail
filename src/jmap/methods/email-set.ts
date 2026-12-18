@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import MailComposer from 'nodemailer/lib/mail-composer/index.js'
 import { ApiError } from '../../lib/errors.js'
+import { QuotaExceededError } from '../../services/quota.js'
 import { accountOf } from '../args.js'
 import { readBlob } from '../blobs.js'
 import { invalidArguments, MethodError } from '../errors.js'
@@ -49,6 +50,7 @@ async function storeCall<T>(fn: () => Promise<T>, missing: string, prop?: string
   try {
     return await fn()
   } catch (err) {
+    if (err instanceof QuotaExceededError) throw new SetError('overQuota', err.message)
     if (err instanceof ApiError && err.status === 404) {
       if (err.message.startsWith('Mailbox')) throw invalidProps([prop ?? 'mailboxIds'], err.message)
       throw new SetError('notFound', missing)
@@ -201,6 +203,7 @@ export const emailSet: MethodDef = {
               mailboxIds: boxes,
               keywords: kws,
               receivedAt,
+              enforceQuota: true,
             }),
           'Email',
         )
@@ -267,7 +270,12 @@ export const emailImport: MethodDef = {
         if (!data) throw new SetError('blobNotFound')
         const m = await storeCall(
           () =>
-            ctx.store.deliver(accountId, data, { mailboxIds: boxes, keywords: kws, receivedAt }),
+            ctx.store.deliver(accountId, data, {
+              mailboxIds: boxes,
+              keywords: kws,
+              receivedAt,
+              enforceQuota: true,
+            }),
           'Email',
         )
         created[cid] = { id: m.id, blobId: m.blobId, threadId: m.threadId, size: m.size }

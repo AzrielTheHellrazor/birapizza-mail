@@ -49,6 +49,10 @@ export interface SendEmailOptions {
   headers?: Record<string, string>
   attachments?: Attachment[]
   tags?: Tag[]
+  /** Delivery TTL: seconds or `15m`, `2h`, `1d`. Undelivered recipients expire after it. */
+  ttl?: number | string
+  /** Open / click tracking of the HTML body; missing keys follow the app's defaults (off). */
+  tracking?: { opens?: boolean; clicks?: boolean }
   /** ISO 8601 date or a Date, at most 30 days ahead. */
   scheduledAt?: string | Date
   /**
@@ -78,6 +82,7 @@ export interface Email {
   message_id: string | null
   created_at: string
   scheduled_at: string | null
+  expires_at?: string | null
   last_event: string | null
   recipients?: {
     address: string
@@ -95,6 +100,18 @@ export interface Account {
   display_name: string | null
   /** Copies of incoming mail go to `to`; with keep_copy false they are not kept here. */
   forwarding: { to: string[]; keep_copy: boolean }
+  /** `local+tag@` reaches this account and it may send as it. */
+  plus_addressing: boolean
+  /** Undo send: JMAP submissions wait this many seconds and can be canceled meanwhile. */
+  send_delay_seconds: number
+  /** Storage use; the limit is set by the service admin (default 1 GiB). */
+  quota: {
+    limit_bytes: number
+    /** The account's own limit; null follows the app default. */
+    quota_bytes: number | null
+    used_bytes: number
+    message_count: number
+  }
   created_at: string
   updated_at: string
 }
@@ -108,6 +125,8 @@ export type WebhookEventType =
   | 'email.suppressed'
   | 'email.canceled'
   | 'email.complained'
+  | 'email.opened'
+  | 'email.clicked'
   | 'email.received'
 
 export interface Invite {
@@ -189,6 +208,8 @@ function emailBody(o: SendEmailOptions | BatchEmailOptions) {
     headers: o.headers,
     tags: o.tags,
     unsubscribe: o.unsubscribe,
+    ttl: o.ttl,
+    tracking: o.tracking,
     attachments: full.attachments?.map((a) => ({
       filename: a.filename,
       content: toBase64(a.content),
@@ -314,6 +335,8 @@ export class BiraMail {
         password?: string
         /** null turns forwarding off. */
         forwarding?: { to: string[]; keepCopy?: boolean } | null
+        plusAddressing?: boolean
+        sendDelaySeconds?: number
       },
     ) =>
       this.request<{ account: Account }>('PATCH', `/v1/accounts/${encodeURIComponent(id)}`, {
@@ -323,6 +346,8 @@ export class BiraMail {
           patch.forwarding === undefined
             ? undefined
             : patch.forwarding && { to: patch.forwarding.to, keep_copy: patch.forwarding.keepCopy },
+        plus_addressing: patch.plusAddressing,
+        send_delay_seconds: patch.sendDelaySeconds,
       }),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
   }

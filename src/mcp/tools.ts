@@ -231,7 +231,9 @@ function managerTools(scope: 'admin' | 'guest') {
         description: 'Outgoing mail and each recipient status; filter by app_id, status, q.',
         input: z.object({
           app_id: uuid.optional(),
-          status: z.enum(['queued', 'delivered', 'bounced', 'suppressed', 'canceled']).optional(),
+          status: z
+            .enum(['queued', 'delivered', 'bounced', 'suppressed', 'canceled', 'expired'])
+            .optional(),
           q: z.string().max(200).optional(),
         }),
         readOnly: true,

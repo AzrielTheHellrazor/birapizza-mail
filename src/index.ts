@@ -13,21 +13,26 @@ import { ImapStore } from './imap/store.js'
 import { AccountAuthenticator } from './jmap/auth.js'
 import { PushHub } from './jmap/push.js'
 import { setBaseDomain } from './lib/base-domain.js'
+import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
 import { TlsFiles } from './lib/tls-files.js'
 import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
 import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
 import { ReputationGuard } from './outbound/guard.js'
+import { MtaStsResolver } from './outbound/mta-sts.js'
 import { dnsMxResolver } from './outbound/mx.js'
 import { OutboundQueue } from './outbound/queue.js'
 import { DEFAULT_WARMUP_SCHEDULE, parseWarmupSchedule, Throttle } from './outbound/throttle.js'
 import { DeliveryWorker } from './outbound/worker.js'
+import { createPop3Server } from './pop3/server.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { MessageStore } from './services/messages.js'
 import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
+import { QuotaService } from './services/quota.js'
+import { VacationService } from './services/vacation.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
 import { createSubmissionSmtp } from './smtp/submission.js'
@@ -84,7 +89,8 @@ const store = new MessageStore(db, blobs)
 const srs = new Srs(
   config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
 )
-const forwarder = new Forwarder(new OutboundQueue(db, blobs, outboundScan), srs, logger)
+const inboundQueue = new OutboundQueue(db, blobs, outboundScan)
+const forwarder = new Forwarder(inboundQueue, srs, logger)
 // One key/certificate pair for every mail listener, re-read hourly so a renewed
 // certificate is served without a restart.
 const tlsFiles =
@@ -104,6 +110,9 @@ const smtp =
         authChecks: config.SMTP_INBOUND_AUTH ? {} : undefined,
         spam: rspamd,
         forwarding: { forwarder, srs },
+        tlsReportAddress: `${TLS_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
+        quota: new QuotaService(db, logger),
+        vacation: new VacationService(db, inboundQueue, logger),
         ipLimits: {
           maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
           connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
@@ -193,6 +202,35 @@ const imapServers = (
     return server
   })
 
+// POP3 for old clients and devices (110 STLS, 995 implicit TLS). Reads the inbox only.
+const pop3Servers = (
+  [
+    [config.POP3_PORT, false],
+    [config.POP3S_PORT, true],
+  ] as const
+)
+  .filter(([port]) => port > 0)
+  .map(([port, secure]) => {
+    const server = createPop3Server({
+      hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      store: imapStore,
+      authenticator: submissionAuth,
+      logger,
+      tls: submissionTls,
+      secure,
+      ipLimits: {
+        maxConnections: config.SMTP_INBOUND_MAX_CONN_PER_IP,
+        connectionsPerMinute: config.SMTP_INBOUND_CONN_PER_MINUTE,
+      },
+    })
+    if (server instanceof TlsServer) {
+      tlsFiles?.onChange((m) => server.setSecureContext({ key: m.key, cert: m.cert }))
+    }
+    server.on('error', (err) => logger.error('pop3 server error', { error: String(err) }))
+    server.listen(port, () => logger.info('pop3 listening', { port, secure }))
+    return server
+  })
+
 const worker = config.OUTBOUND_ENABLED
   ? new DeliveryWorker({
       db,
@@ -205,6 +243,7 @@ const worker = config.OUTBOUND_ENABLED
       concurrency: config.OUTBOUND_CONCURRENCY,
       ipv4Only: config.OUTBOUND_IPV4_ONLY,
       alerter,
+      mtaSts: { resolver: new MtaStsResolver(), enforce: config.OUTBOUND_MTA_STS },
       throttle: new Throttle(db, {
         warmupStart: config.WARMUP_START ? new Date(`${config.WARMUP_START}T00:00:00Z`) : null,
         schedule: config.WARMUP_SCHEDULE
@@ -267,6 +306,7 @@ const shutdown = (signal: string) => {
   smtp?.close(() => {})
   for (const s of submissionServers) s.close(() => {})
   for (const s of imapServers) s.close(() => {})
+  for (const s of pop3Servers) s.close(() => {})
   void worker?.stop()
   guard.stop()
   blocklists?.stop()

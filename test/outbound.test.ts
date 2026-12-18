@@ -222,6 +222,45 @@ describe('outbound delivery', () => {
     expect(row?.nextAttemptAt.getTime()).toBe(clock.getTime() + 300_000)
   })
 
+  it('honours MTA-STS enforce policies: matching MX only, verified TLS', async () => {
+    const s = await setup()
+    await s.send(['a@sts.example'])
+    const attempts: { host: string; requireTls?: boolean }[] = []
+    const stsWorker = (mode: 'enforce' | 'testing', enforce = true) =>
+      new DeliveryWorker({
+        db: t.db,
+        blobs: t.blobs,
+        store: new MessageStore(t.db, t.blobs),
+        logger: silentLogger,
+        resolveMx: async () => [
+          { host: 'evil.attacker.test', priority: 5 },
+          { host: 'mx1.sts.example', priority: 10 },
+        ],
+        helo: 'mx.example.test',
+        now: () => clock,
+        deliver: async (a) => {
+          attempts.push({ host: a.host, requireTls: a.requireTls })
+          return a.recipients.map((address) => ({ address, outcome: 'ok', response: '250 ok' }))
+        },
+        mtaSts: {
+          resolver: { policyFor: async () => ({ mode, mx: ['*.sts.example'], maxAge: 86400 }) },
+          enforce,
+        },
+      })
+    await stsWorker('enforce').tick()
+    expect(attempts).toEqual([{ host: 'mx1.sts.example', requireTls: true }])
+
+    attempts.length = 0
+    await s.send(['b@sts.example'])
+    await stsWorker('testing').tick()
+    expect(attempts).toEqual([{ host: 'evil.attacker.test', requireTls: false }])
+
+    attempts.length = 0
+    await s.send(['c@sts.example'])
+    await stsWorker('enforce', false).tick() // enforcement switched off: log only
+    expect(attempts).toEqual([{ host: 'evil.attacker.test', requireTls: false }])
+  })
+
   it('does not deliver twice when workers run concurrently', async () => {
     const s = await setup()
     await s.send(['one@example.com'])

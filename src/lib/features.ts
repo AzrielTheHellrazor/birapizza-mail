@@ -15,6 +15,7 @@ import { ApiError } from './errors.js'
  * - `templates`: built-in templates (`/v1/templates`, `template` in `/v1/emails`)
  * - `webhooks`: `/v1/webhooks`
  * - `custom_domains`: the app's own domains (`/v1/domains`)
+ * - `catch_all`: catch-all accounts for the app's domains (`/v1/catch-all`); off by default
  */
 export const APP_FEATURES = [
   'mailboxes',
@@ -25,7 +26,11 @@ export const APP_FEATURES = [
   'templates',
   'webhooks',
   'custom_domains',
+  'catch_all',
 ] as const
+
+/** Features that stay off until they are turned on explicitly. */
+const DEFAULT_OFF: ReadonlySet<string> = new Set(['catch_all'])
 
 export type AppFeature = (typeof APP_FEATURES)[number]
 export type AppFeatures = Record<AppFeature, boolean>
@@ -41,16 +46,23 @@ export const featurePatchSchema = z
     templates: z.boolean().optional(),
     webhooks: z.boolean().optional(),
     custom_domains: z.boolean().optional(),
+    catch_all: z.boolean().optional(),
   } satisfies Record<AppFeature, z.ZodOptional<z.ZodBoolean>>)
   .strict()
 
 /**
  * The app's effective features. The column only stores explicit choices; a feature that is not
- * stored is on, so apps created before a feature existed keep working.
+ * stored is on (so apps created before a feature existed keep working), except the DEFAULT_OFF
+ * ones.
  */
 export function appFeatures(app: Pick<App, 'features'>): AppFeatures {
   const stored = (app.features ?? {}) as Partial<Record<string, unknown>>
-  return Object.fromEntries(APP_FEATURES.map((f) => [f, stored[f] !== false])) as AppFeatures
+  return Object.fromEntries(
+    APP_FEATURES.map((f) => [
+      f,
+      stored[f] === undefined ? !DEFAULT_OFF.has(f) : stored[f] !== false,
+    ]),
+  ) as AppFeatures
 }
 
 export function hasFeature(app: Pick<App, 'features'>, feature: AppFeature): boolean {

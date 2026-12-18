@@ -19,6 +19,8 @@ import { recordEmailEvents } from '../webhooks/events.js'
 import { signingKey, signMessage } from './dkim.js'
 
 export interface EnqueueInput {
+  /** Message id chosen in advance (tracking links carry it); default a new one. */
+  id?: string
   app: App
   accountId?: string | null
   /** SMTP MAIL FROM. Must be an address of the app's mail domain. */
@@ -28,6 +30,8 @@ export interface EnqueueInput {
   raw: Buffer
   /** Delivery starts at this time instead of now. */
   scheduledAt?: Date | null
+  /** Delivery TTL: undelivered recipients are dropped at this time. */
+  expiresAt?: Date | null
   /** Summary stored for status queries (send API). */
   summary?: MessageSummary
 }
@@ -175,6 +179,7 @@ export class OutboundQueue {
       const [message] = await tx
         .insert(outboundMessages)
         .values({
+          ...(input.id ? { id: input.id } : {}),
           appId: app.id,
           accountId: input.accountId ?? null,
           mailFrom,
@@ -182,6 +187,7 @@ export class OutboundQueue {
           size: signed.length,
           messageIdHeader: parsed.messageIdHeader,
           scheduledAt,
+          expiresAt: input.expiresAt ?? null,
           ...input.summary,
         })
         .returning()

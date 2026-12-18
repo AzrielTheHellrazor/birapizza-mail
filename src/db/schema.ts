@@ -14,6 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { MailRule } from '../services/rule-types.js'
 
 export const appStatus = pgEnum('app_status', ['active', 'suspended'])
 
@@ -76,6 +77,13 @@ export const apps = pgTable('apps', {
   features: jsonb('features').$type<Record<string, boolean>>().notNull().default({}),
   /** Most mailbox accounts the app may hold; null = no limit. */
   maxAccounts: integer('max_accounts'),
+  /** Quota of the app's accounts that set none; null: 1 GiB. */
+  defaultQuotaBytes: bigint('default_quota_bytes', { mode: 'number' }),
+  /** Storage of all the app's accounts together; null: unlimited. */
+  maxStorageBytes: bigint('max_storage_bytes', { mode: 'number' }),
+  /** Default open / click tracking of the send API (decision Y5: off). */
+  trackOpens: boolean('track_opens').notNull().default(false),
+  trackClicks: boolean('track_clicks').notNull().default(false),
   /** The guest pass the app was opened with; null = the admin's. */
   ownerPassId: uuid('owner_pass_id').references(() => passes.id, { onDelete: 'restrict' }),
   /** Suspended because its pass was suspended, revoked or expired (undone with the pass). */
@@ -135,6 +143,19 @@ export const mailAccounts = pgTable(
     forwardTo: text('forward_to').array().notNull().default(sql`'{}'::text[]`),
     /** With forwarding on: also keep the message in this account (false: forward only). */
     forwardKeepCopy: boolean('forward_keep_copy').notNull().default(true),
+    /** `ali+tag@` reaches `ali@` and the account may send as it (on unless turned off). */
+    plusAddressing: boolean('plus_addressing').notNull().default(true),
+    /** Seconds JMAP submissions wait before release, so the client can undo them. */
+    sendDelaySeconds: integer('send_delay_seconds').notNull().default(0),
+    /** Inbound filter rules (conditions -> actions), see services/rules.ts. */
+    rules: jsonb('rules').$type<MailRule[]>().notNull().default([]),
+    /** Storage quota in bytes; null uses the app default (else 1 GiB). */
+    quotaBytes: bigint('quota_bytes', { mode: 'number' }),
+    /** Sum of the account's message sizes, kept by a trigger on `messages`. */
+    usedBytes: bigint('used_bytes', { mode: 'number' }).notNull().default(0),
+    messageCount: integer('message_count').notNull().default(0),
+    /** Set when the 90% warning went out; cleared once usage falls below 80%. */
+    quotaWarnedAt: timestamp('quota_warned_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -248,11 +269,75 @@ export const messageMailboxes = pgTable(
       .references(() => mailboxes.id, { onDelete: 'cascade' }),
     /** IMAP UID within the mailbox. Always set by a database trigger from `uid_next`. */
     uid: integer('uid').notNull().default(0),
+    /**
+     * IMAP CONDSTORE mod-sequence (RFC 7162). Set by triggers from `imap_modseq_seq` when the
+     * message enters the mailbox and whenever its keywords change.
+     */
+    modseq: bigint('modseq', { mode: 'number' }).notNull().default(1),
   },
   (t) => [
     primaryKey({ columns: [t.messageId, t.mailboxId] }),
     index().on(t.mailboxId),
     uniqueIndex('message_mailboxes_mailbox_uid_unique').on(t.mailboxId, t.uid),
+  ],
+)
+
+/** Catch-all: mail for unknown addresses of a domain goes to one account of the domain's app. */
+export const domainCatchAll = pgTable('domain_catch_all', {
+  domain: text('domain').primaryKey(),
+  appId: uuid('app_id')
+    .notNull()
+    .references(() => apps.id, { onDelete: 'cascade' }),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type DomainCatchAll = typeof domainCatchAll.$inferSelect
+
+/** Out-of-office reply of an account (JMAP VacationResponse, RFC 8621 8). */
+export const vacationResponses = pgTable('vacation_responses', {
+  accountId: uuid('account_id')
+    .primaryKey()
+    .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+  isEnabled: boolean('is_enabled').notNull().default(false),
+  fromDate: timestamp('from_date', { withTimezone: true }),
+  toDate: timestamp('to_date', { withTimezone: true }),
+  subject: text('subject'),
+  textBody: text('text_body'),
+  htmlBody: text('html_body'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type VacationResponse = typeof vacationResponses.$inferSelect
+
+/** Who got an out-of-office reply when: one reply per sender per period (RFC 3834 2). */
+export const vacationReplies = pgTable(
+  'vacation_replies',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    sender: text('sender').notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.sender] })],
+)
+
+/** UIDs removed from a mailbox, with the mod-sequence of the removal (QRESYNC VANISHED). */
+export const imapExpunged = pgTable(
+  'imap_expunged',
+  {
+    mailboxId: uuid('mailbox_id')
+      .notNull()
+      .references(() => mailboxes.id, { onDelete: 'cascade' }),
+    uid: integer('uid').notNull(),
+    modseq: bigint('modseq', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.mailboxId, t.uid] }),
+    index('imap_expunged_mailbox_modseq').on(t.mailboxId, t.modseq),
   ],
 )
 
@@ -306,6 +391,8 @@ export const outboundMessages = pgTable(
     /** Delivery does not start before this time (scheduled send). */
     scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
     canceledAt: timestamp('canceled_at', { withTimezone: true }),
+    /** Delivery TTL: recipients not delivered by then are dropped (`email.expired`). */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('outbound_messages_app_created_idx').on(t.appId, t.createdAt)],
@@ -317,6 +404,7 @@ export const recipientStatus = pgEnum('outbound_recipient_status', [
   'bounced',
   'suppressed',
   'canceled',
+  'expired',
 ])
 
 /** Delivery state per recipient (one SMTP transaction per message and destination domain). */
@@ -371,7 +459,10 @@ export const emailEvents = pgTable(
       .notNull()
       .references(() => outboundMessages.id, { onDelete: 'cascade' }),
     recipient: text('recipient').notNull(),
-    /** queued | scheduled | delivered | deferred | bounced | suppressed | canceled | complained */
+    /**
+     * queued | scheduled | delivered | deferred | bounced | suppressed | canceled | expired |
+     * complained
+     */
     type: text('type').notNull(),
     detail: text('detail'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -517,7 +608,10 @@ export const jmapSubmissions = pgTable(
     emailId: uuid('email_id').notNull(),
     threadId: uuid('thread_id').notNull(),
     envelope: jsonb('envelope')
-      .$type<{ mailFrom: { email: string }; rcptTo: { email: string }[] }>()
+      .$type<{
+        mailFrom: { email: string; parameters?: Record<string, string | null> | null }
+        rcptTo: { email: string }[]
+      }>()
       .notNull(),
     sendAt: timestamp('send_at', { withTimezone: true }).notNull().defaultNow(),
   },

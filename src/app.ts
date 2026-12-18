@@ -7,6 +7,7 @@ import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { setBaseDomain } from './lib/base-domain.js'
 import { ApiError } from './lib/errors.js'
+import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import type { Logger } from './lib/logger.js'
 import { parseWith } from './lib/validation.js'
 import { mcpRoutes } from './mcp/server.js'
@@ -19,14 +20,18 @@ import { adminOverviewRoutes } from './routes/admin/overview.js'
 import { adminPassRoutes } from './routes/admin/passes.js'
 import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
+import { clientConfigRoutes } from './routes/client-config.js'
 import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { consoleOAuthRoutes, oauthRoutes } from './routes/oauth.js'
+import { trackingRoutes } from './routes/tracking.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
+import { v1AccountSettingsRoutes } from './routes/v1/account-settings.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
+import { v1CatchAllRoutes } from './routes/v1/catch-all.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
@@ -37,6 +42,7 @@ import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { BaseAddressService } from './services/base-addresses.js'
+import { CatchAllService } from './services/catch-all.js'
 import { type DomainResolver, DomainService } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
@@ -48,13 +54,26 @@ import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
+import { TrackingTokens } from './tracking/tracking.js'
 import type { AppEnv } from './types.js'
 import { UnsubscribeTokens } from './unsubscribe/token.js'
 
 export interface AppDeps {
   db: Db
   config: Pick<Config, 'ADMIN_TOKEN' | 'MAIL_BASE_DOMAIN' | 'MAX_MESSAGE_BYTES' | 'SMTP_HOSTNAME'> &
-    Partial<Pick<Config, 'FORWARD_MAX_TARGETS' | 'PUBLIC_API_URL' | 'BASE_DOMAIN_APP'>>
+    Partial<
+      Pick<
+        Config,
+        | 'FORWARD_MAX_TARGETS'
+        | 'PUBLIC_API_URL'
+        | 'BASE_DOMAIN_APP'
+        | 'MAIL_CLIENT_HOST'
+        | 'MTA_STS_MODE'
+        | 'MTA_STS_MAX_AGE'
+        | 'POP3_PORT'
+        | 'POP3S_PORT'
+      >
+    >
   logger: Logger
   blobs: BlobStore
   /** Postgres LISTEN, for JMAP push. */
@@ -66,6 +85,10 @@ export interface AppDeps {
   /** MCP OAuth state (tests replace the CIMD fetcher through it). */
   oauthService?: OAuthService
 }
+
+/** Where TLS reports for our domains go: our report sink address and the HTTPS endpoint. */
+export const tlsRptRua = (baseDomain: string, publicApiUrl: string) =>
+  `mailto:${TLS_REPORT_LOCAL_PART}@${baseDomain},${publicApiUrl}/tlsrpt`
 
 export function createApp({
   db,
@@ -86,10 +109,18 @@ export function createApp({
     createHmac('sha256', config.ADMIN_TOKEN).update('unsubscribe').digest('hex'),
   )
   const publicApiUrl = config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`
-  const emails = new EmailService(db, queue, store, logger, undefined, {
-    tokens: unsubscribeTokens,
-    baseUrl: publicApiUrl,
-  })
+  const trackingTokens = new TrackingTokens(
+    createHmac('sha256', config.ADMIN_TOKEN).update('tracking').digest('hex'),
+  )
+  const emails = new EmailService(
+    db,
+    queue,
+    store,
+    logger,
+    undefined,
+    { tokens: unsubscribeTokens, baseUrl: publicApiUrl },
+    { tokens: trackingTokens, baseUrl: publicApiUrl },
+  )
   const invites = new InviteService(db, accounts, { emails, queue })
   const app = new Hono<AppEnv>()
 
@@ -117,16 +148,22 @@ export function createApp({
     maxForwardTargets: config.FORWARD_MAX_TARGETS,
   })
   const messageRoutes = v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES)
+  const accountSettingsRoutes = v1AccountSettingsRoutes(accounts, db)
   const domains = new DomainService(db, {
     mailBaseDomain: config.MAIL_BASE_DOMAIN,
     mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
     resolver,
+    clientHost: config.MAIL_CLIENT_HOST,
+    apiHost: new URL(publicApiUrl).hostname,
+    tlsRptRua: tlsRptRua(config.MAIL_BASE_DOMAIN, publicApiUrl),
+    pop3: (config.POP3_PORT ?? 0) > 0 || (config.POP3S_PORT ?? 0) > 0,
   })
   const webhookService = new WebhookService(db)
   const baseAddresses = new BaseAddressService(db)
   const domainRoutes = v1DomainRoutes(domains)
   const webhookRoutes = v1WebhookRoutes(webhookService)
   const addressRoutes = v1AddressRoutes(baseAddresses)
+  const catchAllRoutes = v1CatchAllRoutes(new CatchAllService(db))
   const setup = new SetupService({
     apps,
     domains,
@@ -213,9 +250,11 @@ export function createApp({
       tenant: [
         ['/accounts', accountRoutes],
         ['/accounts', messageRoutes],
+        ['/accounts', accountSettingsRoutes],
         ['/domains', domainRoutes],
         ['/webhooks', webhookRoutes],
         ['/addresses', addressRoutes],
+        ['/catch-all', catchAllRoutes],
       ],
     }),
   )
@@ -244,9 +283,11 @@ export function createApp({
   })
   app.route('/admin/apps/:appId/v1/accounts', accountRoutes)
   app.route('/admin/apps/:appId/v1/accounts', messageRoutes)
+  app.route('/admin/apps/:appId/v1/accounts', accountSettingsRoutes)
   app.route('/admin/apps/:appId/v1/domains', domainRoutes)
   app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
+  app.route('/admin/apps/:appId/v1/catch-all', catchAllRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -263,8 +304,28 @@ export function createApp({
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin', adminOverviewRoutes(db))
 
+  // Public: mail client autoconfiguration, MTA-STS policy and TLS reports.
+  const mailHost = config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN
+  app.route(
+    '/',
+    clientConfigRoutes({
+      db,
+      logger,
+      servers: {
+        host: config.MAIL_CLIENT_HOST ?? mailHost,
+        pop3: (config.POP3_PORT ?? 0) > 0 || (config.POP3S_PORT ?? 0) > 0,
+      },
+      sts: {
+        mode: config.MTA_STS_MODE ?? 'testing',
+        mx: [mailHost],
+        maxAge: config.MTA_STS_MAX_AGE ?? 604_800,
+      },
+    }),
+  )
+
   // Public: one-click unsubscribe links in mail (RFC 8058).
   app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))
+  app.route('/t', trackingRoutes(db, trackingTokens, logger))
 
   // Public: invite holders have no API key. Must stay above the API key middleware.
   app.route('/v1/signup', v1SignupRoutes(invites))
@@ -272,6 +333,7 @@ export function createApp({
   app.route('/v1/app', v1AppRoutes())
   app.route('/v1/accounts', accountRoutes)
   app.route('/v1/accounts', messageRoutes)
+  app.route('/v1/accounts', accountSettingsRoutes)
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
   app.route('/v1/invites', v1InviteRoutes(invites))
   app.route('/v1/templates', v1TemplateRoutes())
@@ -279,6 +341,7 @@ export function createApp({
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
   app.route('/v1/addresses', addressRoutes)
+  app.route('/v1/catch-all', catchAllRoutes)
 
   const jmap = jmapRoutes({
     db,

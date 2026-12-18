@@ -89,7 +89,7 @@ button.danger{background:var(--err);border-color:var(--err)}
 button.link{background:none;border:none;color:var(--muted);padding:0}
 .badge{display:inline-block;padding:0 .45rem;border-radius:99px;font-size:.78rem;border:1px solid currentColor}
 .l-info,.s-delivered,.s-active{color:var(--ok)}.l-warn,.s-queued,.s-paused{color:var(--warn)}
-.l-error,.s-bounced,.s-suspended{color:var(--err)}.s-suppressed,.s-canceled{color:var(--muted)}
+.l-error,.s-bounced,.s-suspended{color:var(--err)}.s-suppressed,.s-canceled,.s-expired{color:var(--muted)}
 .muted{color:var(--muted)}label.row{flex-direction:row;color:var(--fg)}.error{color:var(--err)}.row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
 pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 .more{margin-top:.8rem}
@@ -107,7 +107,7 @@ export const PANEL_JS = `'use strict'
 const $main = document.getElementById('main')
 const LEVELS = ['info', 'warn', 'error']
 const CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'imap', 'system']
-const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled']
+const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled', 'expired']
 let appsCache = null
 let liveTimer = null
 /** 'admin' or 'guest' (a pass holder); guests call /console/api and see only their apps. */
@@ -115,6 +115,10 @@ let ROLE = 'admin'
 let BASE = '/admin'
 let ME = null
 const isAdmin = () => ROLE === 'admin'
+const GB = 1024 ** 3
+/** GB text from an input to bytes; empty means the default (null). */
+const gbBytes = (v) => (v === '' ? null : Math.round(Number(v) * GB))
+const quotaText = (q) => (q ? fmtBytes(q.used_bytes) + ' / ' + fmtBytes(q.limit_bytes) : '')
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag)
@@ -237,6 +241,7 @@ const FEATURE_LABELS = {
   templates: 'Şablonlar',
   webhooks: "Webhook'lar",
   custom_domains: 'Özel alan adları',
+  catch_all: 'Catch-all',
 }
 
 /** The guest's pass limits, shown on their screens. */
@@ -265,15 +270,32 @@ function featuresForm(a, reload) {
   })
   const ceiling = !isAdmin() && ME.pass.max_accounts !== null ? ME.pass.max_accounts : null
   const max = h('input', { type: 'number', min: 0, max: ceiling ?? undefined, placeholder: ceiling === null ? 'sınırsız' : 'en fazla ' + ceiling, value: a.max_accounts ?? '' })
+  // Quotas in GB; only the admin sets them (decision Y4: default 1 GB per account).
+  const gbInput = (bytes, placeholder) => h('input', { type: 'number', min: 0.001, step: 'any', placeholder, value: bytes ? bytes / GB : '' })
+  const trackOpens = h('input', { type: 'checkbox', checked: a.tracking?.opens })
+  const trackClicks = h('input', { type: 'checkbox', checked: a.tracking?.clicks })
+  const quota = gbInput(a.default_quota_bytes, '1')
+  const storage = gbInput(a.max_storage_bytes, 'sınırsız')
   return h('form', { class: 'card', onsubmit: async (e) => {
     e.preventDefault()
     const features = Object.fromEntries(boxes.filter((b) => !b.disabled).map((b) => [b.name, b.checked]))
-    await api('PATCH', '/apps/' + a.id, { features, max_accounts: max.value === '' ? null : Number(max.value) })
+    const patch = { features, max_accounts: max.value === '' ? null : Number(max.value) }
+    if (isAdmin()) {
+      patch.default_quota_bytes = gbBytes(quota.value)
+      patch.max_storage_bytes = gbBytes(storage.value)
+      patch.tracking = { opens: trackOpens.checked, clicks: trackClicks.checked }
+    }
+    await api('PATCH', '/apps/' + a.id, patch)
     toast('Özellikler kaydedildi'); reload()
   } },
     h('h2', {}, 'Özellikler ve limitler'),
     h('div', { class: 'row' }, ...boxes.map((b) => h('label', { class: 'row' }, b, ' ' + FEATURE_LABELS[b.name]))),
-    h('div', { class: 'row' }, h('label', {}, 'En fazla hesap', max), h('button', {}, 'Kaydet')),
+    h('div', { class: 'row' }, h('label', {}, 'En fazla hesap', max),
+      isAdmin() ? h('label', {}, 'Hesap kotası (GB)', quota) : null,
+      isAdmin() ? h('label', {}, 'Toplam depolama (GB)', storage) : null,
+      isAdmin() ? h('label', { class: 'row' }, trackOpens, 'açılma takibi') : null,
+      isAdmin() ? h('label', { class: 'row' }, trackClicks, 'tıklama takibi') : null,
+      h('button', {}, 'Kaydet')),
   )
 }
 
@@ -322,7 +344,7 @@ async function pageApp(id) {
       h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + ' anahtarı iptal edilsin mi?')) return; await api('DELETE', '/apps/' + id + '/keys/' + k.id); reload() } }, 'İptal et'))))),
     h('h2', {}, 'DNS kayıtları'),
     table(['Tür', 'Ad', 'Değer'], records.map((r) => h('tr', {},
-      h('td', {}, r.type), h('td', { class: 'mono' }, r.name), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
+      h('td', {}, r.type), h('td', { class: 'mono' }, r.name + (r.optional ? ' (isteğe bağlı)' : '')), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
     ...(await appSections(id, a)),
   )
 }
@@ -488,7 +510,7 @@ async function pageLogs(params) {
 // ---------------------------------------------------------------- per-app (acts as the app)
 
 const appApi = (appId, method, path, body) => api(method, '/apps/' + appId + '/v1' + path, body)
-const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.complained', 'email.received']
+const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.opened', 'email.clicked', 'email.received', 'account.quota_warning']
 const addrList = (list) => (list || []).map((a) => a.name ? a.name + ' <' + a.email + '>' : a.email).join(', ')
 const showSecret = (label, value, boxId) => {
   const box = document.getElementById(boxId || 'secret')
@@ -527,9 +549,9 @@ async function appSections(id, a) {
     } }, h('label', {}, 'Yeni hesap', local), h('label', {}, '@', domainSel), h('label', {}, ' ', dname), h('label', {}, ' ', pw), h('button', {}, 'Oluştur')),
     h('div', { id: 'secret-accounts' }),
     accounts.length
-      ? table(['Adres', 'Görünen ad', 'Yönlendirme', 'Oluşturma'], accounts.map((x) => h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + id + '/accounts/' + x.id } },
+      ? table(['Adres', 'Görünen ad', 'Yönlendirme', 'Kullanım', 'Oluşturma'], accounts.map((x) => h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + id + '/accounts/' + x.id } },
         h('td', { class: 'mono' }, x.address), h('td', {}, x.display_name || ''),
-        h('td', { class: 'mono wrap' }, x.forwarding.to.join(', ')), h('td', {}, fmtTime(x.created_at)))))
+        h('td', { class: 'mono wrap' }, x.forwarding.to.join(', ')), h('td', {}, quotaText(x.quota)), h('td', {}, fmtTime(x.created_at)))))
       : h('p', { class: 'muted' }, 'Hesap yok.'),
   ]
 
@@ -608,7 +630,7 @@ async function pageDomain(appId, domainId) {
     h('h1', {}, d.domain + ' ', badge(d.status === 'verified' ? 'doğrulandı' : 'bekliyor', d.status === 'verified' ? 's-active' : 's-queued')),
     h('p', { class: 'muted' }, 'Bu kayıtları alan adının DNS kayıtlarına ekleyin, sonra “DNS kontrol” düğmesine basın. Doğrulama için TXT kaydı yeterli; diğerleri teslim edilebilirlik için.'),
     table(['Tür', 'Ad', 'Değer'], records.map((r) => h('tr', {},
-      h('td', {}, r.type), h('td', { class: 'mono' }, r.name), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
+      h('td', {}, r.type), h('td', { class: 'mono' }, r.name + (r.optional ? ' (isteğe bağlı)' : '')), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
     h('div', { class: 'row more' },
       h('button', { onclick: async () => {
         checks.replaceChildren(h('p', { class: 'muted' }, 'DNS kontrol ediliyor…'))
@@ -627,6 +649,53 @@ async function pageDomain(appId, domainId) {
   )
 }
 
+/** Admin only: the account's own quota in GB; empty follows the app default. */
+function quotaForm(appId, a, reload) {
+  const input = h('input', { type: 'number', min: 0.001, step: 'any', placeholder: 'varsayılan', value: a.quota.quota_bytes ? a.quota.quota_bytes / GB : '' })
+  return h('form', { class: 'filters card', onsubmit: async (e) => {
+    e.preventDefault()
+    await api('PUT', '/apps/' + appId + '/accounts/' + a.id + '/quota', { quota_bytes: gbBytes(input.value) })
+    toast('Kota kaydedildi'); reload()
+  } }, h('label', {}, 'Hesap kotası (GB)', input), h('button', {}, 'Kaydet'))
+}
+
+/** Out-of-office reply and filter rules (JSON) of an account. */
+async function automationCards(appId, accId) {
+  const [{ vacation: v }, { rules }] = await Promise.all([
+    appApi(appId, 'GET', '/accounts/' + accId + '/vacation'), appApi(appId, 'GET', '/accounts/' + accId + '/rules'),
+  ])
+  const day = (iso) => (iso ? iso.slice(0, 10) : '')
+  const on = h('input', { type: 'checkbox', checked: v.enabled })
+  const subject = h('input', { value: v.subject || '', placeholder: 'Auto: <konu>', size: 30 })
+  const from = h('input', { type: 'date', value: day(v.from_date) })
+  const to = h('input', { type: 'date', value: day(v.to_date) })
+  const text = h('textarea', { rows: 3, cols: 60, placeholder: 'Şu an izindeyim, dönünce yanıtlayacağım.' })
+  text.value = v.text_body || ''
+  const vacation = h('form', { class: 'card', onsubmit: async (e) => {
+    e.preventDefault()
+    await appApi(appId, 'PUT', '/accounts/' + accId + '/vacation', {
+      enabled: on.checked, subject: subject.value.trim() || null, text_body: text.value || null,
+      from_date: from.value ? from.value + 'T00:00:00Z' : null, to_date: to.value ? to.value + 'T00:00:00Z' : null,
+    })
+    toast('Otomatik yanıt kaydedildi')
+  } }, h('h2', {}, 'Otomatik yanıt (izin)'),
+    h('div', { class: 'row' }, h('label', { class: 'row' }, on, 'açık'), h('label', {}, 'Konu', subject), h('label', {}, 'Başlangıç', from), h('label', {}, 'Bitiş', to)),
+    h('label', {}, 'Metin', text), h('button', {}, 'Kaydet'))
+  const json = h('textarea', { rows: 8, cols: 80, class: 'mono', spellcheck: false })
+  json.value = JSON.stringify(rules, null, 2)
+  const rulesCard = h('form', { class: 'card', onsubmit: async (e) => {
+    e.preventDefault()
+    let parsed
+    try { parsed = JSON.parse(json.value || '[]') } catch { return toast('Geçersiz JSON') }
+    const r = await appApi(appId, 'PUT', '/accounts/' + accId + '/rules', { rules: parsed })
+    json.value = JSON.stringify(r.rules, null, 2)
+    toast('Kurallar kaydedildi')
+  } }, h('h2', {}, 'Filtre kuralları'),
+    h('p', { class: 'muted' }, 'Sırayla uygulanır. Örnek: [{"conditions":[{"field":"subject","op":"contains","value":"fatura"}],"actions":[{"type":"move","mailbox":"Faturalar"}]}]'),
+    json, h('div', {}, h('button', {}, 'Kaydet')))
+  return [vacation, rulesCard]
+}
+
 async function pageAccount(appId, accId, params) {
   await apps()
   const [{ account: a }, { mailboxes }] = await Promise.all([
@@ -638,6 +707,7 @@ async function pageAccount(appId, accId, params) {
   const pw = h('input', { type: 'password', minlength: 12, autocomplete: 'new-password', placeholder: 'yeni şifre (en az 12)' })
   const fwd = h('input', { value: a.forwarding.to.join(', '), placeholder: 'adres1, adres2', size: 40 })
   const keep = h('input', { type: 'checkbox', checked: a.forwarding.keep_copy })
+  const delay = h('input', { type: 'number', min: 0, max: 300, value: a.send_delay_seconds ?? 0, style: 'width:5em' })
   const body = h('tbody')
   const more = h('button', { class: 'secondary more', hidden: true }, 'Daha fazla')
   let cursor = null
@@ -665,18 +735,23 @@ async function pageAccount(appId, accId, params) {
       const to = fwd.value.split(',').map((x) => x.trim()).filter(Boolean)
       patch.forwarding = to.length ? { to, keep_copy: keep.checked } : null
       if (pw.value) patch.password = pw.value
+      patch.send_delay_seconds = Number(delay.value || 0)
       await appApi(appId, 'PATCH', '/accounts/' + accId, patch)
       toast('Kaydedildi')
       reload()
     } },
       h('label', {}, 'Görünen ad', dname), h('label', {}, 'Şifre', pw),
       h('label', {}, 'Yönlendir', fwd), h('label', { class: 'row' }, keep, 'kopyasını sakla'),
+      h('label', {}, 'Gönderimi geri alma (sn)', delay),
       h('button', {}, 'Kaydet'),
       h('button', { type: 'button', class: 'danger', onclick: async () => {
         if (!confirm(a.address + ' ve tüm mailleri silinsin mi? Geri alınamaz.')) return
         await appApi(appId, 'DELETE', '/accounts/' + accId)
         location.hash = '#/apps/' + appId
       } }, 'Hesabı sil')),
+    h('p', {}, 'Kullanım: ' + quotaText(a.quota) + (a.quota.quota_bytes === null ? ' (uygulama varsayılanı)' : '')),
+    ...(isAdmin() ? [quotaForm(appId, a, reload)] : []),
+    ...(await automationCards(appId, accId)),
     h('h2', {}, 'Klasörler'),
     h('div', { class: 'row' }, mailboxes.map((m) => {
       const label = m.name + ' (' + m.total + (m.unread ? ', ' + m.unread + ' okunmamış' : '') + ')'
@@ -902,7 +977,7 @@ function renderSetupResult(r) {
     r.domains.length ? h('h2', {}, 'Kendi alan adlarınızın DNS kayıtları') : '',
     ...r.domains.map((x) => h('div', { class: 'more' },
       h('strong', {}, x.domain.domain + ' '), h('a', { href: '#/apps/' + r.app.id + '/domains/' + x.domain.id, onclick: () => { wizard.result = null } }, 'doğrula →'),
-      table(['Tür', 'Ad', 'Değer'], x.records.map((rec) => h('tr', {}, h('td', {}, rec.type), h('td', { class: 'mono' }, rec.name), h('td', { class: 'mono wrap' }, (rec.priority ? rec.priority + ' ' : '') + rec.value)))))),
+      table(['Tür', 'Ad', 'Değer'], x.records.map((rec) => h('tr', {}, h('td', {}, rec.type), h('td', { class: 'mono' }, rec.name + (rec.optional ? ' (isteğe bağlı)' : '')), h('td', { class: 'mono wrap' }, (rec.priority ? rec.priority + ' ' : '') + rec.value)))))),
     h('div', { class: 'row more' }, h('button', { onclick: done }, 'Kaydettim, uygulamaya git')),
   )
 }

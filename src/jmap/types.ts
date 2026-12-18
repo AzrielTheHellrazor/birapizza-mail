@@ -10,6 +10,8 @@ export type Invocation = [name: string, args: Record<string, unknown>, callId: s
 export const CORE = 'urn:ietf:params:jmap:core'
 export const MAIL = 'urn:ietf:params:jmap:mail'
 export const SUBMISSION = 'urn:ietf:params:jmap:submission'
+export const QUOTA = 'urn:ietf:params:jmap:quota'
+export const VACATION = 'urn:ietf:params:jmap:vacationresponse'
 
 export interface JmapLimits {
   maxSizeUpload: number

@@ -82,6 +82,10 @@ export class AppService {
     dailySendLimit?: number
     baseDomainAccess?: boolean
     ownerPassId?: string | null
+    defaultQuotaBytes?: number | null
+    maxStorageBytes?: number | null
+    trackOpens?: boolean
+    trackClicks?: boolean
   }): Promise<App> {
     try {
       const [app] = await this.db
@@ -94,6 +98,10 @@ export class AppService {
           maxAccounts: input.maxAccounts ?? null,
           baseDomainAccess: input.baseDomainAccess ?? false,
           ownerPassId: input.ownerPassId ?? null,
+          defaultQuotaBytes: input.defaultQuotaBytes ?? null,
+          maxStorageBytes: input.maxStorageBytes ?? null,
+          trackOpens: input.trackOpens ?? false,
+          trackClicks: input.trackClicks ?? false,
           ...(input.dailySendLimit !== undefined ? { dailySendLimit: input.dailySendLimit } : {}),
         })
         .returning()
@@ -126,6 +134,13 @@ export class AppService {
       features?: Partial<AppFeatures>
       /** null removes the limit. */
       maxAccounts?: number | null
+      /** Quota of accounts without their own; null means 1 GiB. */
+      defaultQuotaBytes?: number | null
+      /** Storage of all accounts together; null means no limit. */
+      maxStorageBytes?: number | null
+      /** Default open / click tracking of the send API. */
+      trackOpens?: boolean
+      trackClicks?: boolean
     },
   ): Promise<App> {
     const { features, ...rest } = patch
@@ -236,6 +251,9 @@ export function serializeApp(app: App) {
     status: app.status,
     daily_send_limit: app.dailySendLimit,
     max_accounts: app.maxAccounts,
+    default_quota_bytes: app.defaultQuotaBytes,
+    max_storage_bytes: app.maxStorageBytes,
+    tracking: { opens: app.trackOpens, clicks: app.trackClicks },
     owner_pass_id: app.ownerPassId,
     suspended_by_pass: app.suspendedByPass,
     features: appFeatures(app),

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   DEFAULT_MAILBOXES,
@@ -12,6 +12,7 @@ import {
 import { ApiError, notFound } from '../lib/errors.js'
 import type { BlobStore } from '../store/blobs.js'
 import { type ParsedMessage, parseMessage } from '../store/parse.js'
+import { QuotaService } from './quota.js'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
@@ -20,6 +21,11 @@ export interface DeliverOptions {
   mailboxIds?: string[]
   keywords?: string[]
   receivedAt?: Date
+  /**
+   * Refuse with QuotaExceededError when the message does not fit the account's quota (or its
+   * app's total). Inbound mail is checked earlier (RCPT) and system notices are never refused.
+   */
+  enforceQuota?: boolean
 }
 
 export interface MessageCursor {
@@ -78,6 +84,42 @@ export class MessageStore {
   }
 
   /** Resolves a mailbox id or role (`inbox`, `sent`, ...) of the account. */
+  /** A top-level user mailbox by name, case-insensitive (plus-address tag folders). */
+  async findMailboxByName(accountId: string, name: string): Promise<Mailbox | null> {
+    const [row] = await this.db
+      .select()
+      .from(mailboxes)
+      .where(
+        and(
+          eq(mailboxes.accountId, accountId),
+          isNull(mailboxes.parentId),
+          sql`lower(${mailboxes.name}) = ${name.toLowerCase()}`,
+        ),
+      )
+      .limit(1)
+    return row ?? null
+  }
+
+  /**
+   * A mailbox by JMAP id or by path of names ("Projeler/2026", case-insensitive), as filter
+   * rules name them; null when there is none.
+   */
+  async findMailboxByPath(accountId: string, ref: string): Promise<Mailbox | null> {
+    const rows = await this.db.select().from(mailboxes).where(eq(mailboxes.accountId, accountId))
+    if (/^[0-9a-f-]{36}$/i.test(ref)) return rows.find((m) => m.id === ref.toLowerCase()) ?? null
+    let parent: string | null = null
+    let found: Mailbox | null = null
+    for (const part of ref.split('/').filter(Boolean)) {
+      found =
+        rows.find(
+          (m) => m.parentId === parent && m.name.toLowerCase() === part.trim().toLowerCase(),
+        ) ?? null
+      if (!found) return null
+      parent = found.id
+    }
+    return found
+  }
+
   async resolveMailbox(accountId: string, idOrRole: string): Promise<Mailbox> {
     const isUuid = /^[0-9a-f-]{36}$/i.test(idOrRole)
     const [row] = await this.db
@@ -98,6 +140,7 @@ export class MessageStore {
    * thread and files it in the given mailboxes.
    */
   async deliver(accountId: string, raw: Buffer, opts: DeliverOptions = {}): Promise<Message> {
+    if (opts.enforceQuota) await new QuotaService(this.db).assertRoom(accountId, raw.length)
     const parsed = await parseMessage(raw)
     const mailboxIds = opts.mailboxIds?.length
       ? await this.checkMailboxes(accountId, opts.mailboxIds)

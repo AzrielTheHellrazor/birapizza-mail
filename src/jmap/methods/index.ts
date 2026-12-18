@@ -5,6 +5,7 @@ import { emailGet, emailQuery } from './email.js'
 import { emailImport, emailSet } from './email-set.js'
 import { mailboxGet, mailboxQuery } from './mailbox.js'
 import { mailboxSet } from './mailbox-set.js'
+import { quotaChanges, quotaGet, quotaQuery, quotaQueryChanges } from './quota.js'
 import { searchSnippetGet } from './snippet.js'
 import {
   identityChanges,
@@ -16,6 +17,7 @@ import {
   submissionSet,
 } from './submission.js'
 import { threadGet } from './thread.js'
+import { vacationGet, vacationSet } from './vacation.js'
 
 export const METHODS: Record<string, MethodDef> = {
   'Core/echo': coreEcho,
@@ -41,4 +43,10 @@ export const METHODS: Record<string, MethodDef> = {
   'EmailSubmission/query': submissionQuery,
   'EmailSubmission/queryChanges': { ...queryChangesUnsupported, capability: SUBMISSION },
   'EmailSubmission/set': submissionSet,
+  'Quota/get': quotaGet,
+  'Quota/changes': quotaChanges,
+  'Quota/query': quotaQuery,
+  'Quota/queryChanges': quotaQueryChanges,
+  'VacationResponse/get': vacationGet,
+  'VacationResponse/set': vacationSet,
 }

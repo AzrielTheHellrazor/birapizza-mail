@@ -6,12 +6,16 @@ export const RESERVED_LOCAL_PARTS: ReadonlySet<string> = new Set([
   'abuse',
   'hostmaster',
   'mailer-daemon',
+  'tls-reports',
 ])
+
+/** `tls-reports@<base domain>` receives TLS reports (RFC 8460); they are parsed and logged. */
+export const TLS_REPORT_LOCAL_PART = 'tls-reports'
 
 /**
  * Mailbox local part. Deliberately stricter than RFC 5321: lowercase letters, digits and `.`, `_`, `-`;
- * 1-64 chars; starts and ends with a letter or digit; no `..`. `+` is left out because Stalwart uses
- * it for sub-addressing (`ali+news@...` is delivered to `ali@...`).
+ * 1-64 chars; starts and ends with a letter or digit; no `..`. `+` is left out because it marks
+ * sub-addresses (`ali+news@...` is delivered to `ali@...`, see `lib/plus.ts`).
  */
 export const localPartSchema = z
   .string()

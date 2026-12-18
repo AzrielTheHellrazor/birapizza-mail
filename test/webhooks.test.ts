@@ -98,7 +98,7 @@ describe('/v1/webhooks', () => {
     const a = await t.appWithKey('shop')
     const bad = (body: unknown) => t.request('POST', '/v1/webhooks', { token: a.key, body })
     expect((await bad({ url: 'ftp://x.test/h', events: ['email.sent'] })).status).toBe(400)
-    expect((await bad({ url: endpoint, events: ['email.opened'] })).status).toBe(400)
+    expect((await bad({ url: endpoint, events: ['email.unknown'] })).status).toBe(400)
     expect((await bad({ url: endpoint, events: [] })).status).toBe(400)
   })
 

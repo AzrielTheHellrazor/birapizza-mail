@@ -1,6 +1,14 @@
-import { and, asc, desc, eq, inArray, type SQL, sql } from 'drizzle-orm'
-import { jmapSubmissions, mailAccounts, outboundRecipients } from '../../db/schema.js'
+import { and, asc, desc, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm'
+import {
+  jmapSubmissions,
+  mailAccounts,
+  outboundMessages,
+  outboundRecipients,
+} from '../../db/schema.js'
 import { ApiError } from '../../lib/errors.js'
+import { isOwnSender } from '../../lib/plus.js'
+import { HoldError, holdUntil } from '../../lib/release.js'
+import { EmailService } from '../../services/emails.js'
 import { dropHeaderFields } from '../../smtp/auth-check.js'
 import { accountOf, getIds, propertyList, utcDate, window } from '../args.js'
 import { invalidArguments, MethodError } from '../errors.js'
@@ -140,8 +148,13 @@ export const submissionGet: MethodDef = {
       valid && valid.length === 0
         ? []
         : await ctx.db
-            .select()
+            .select({
+              ...getTableColumns(jmapSubmissions),
+              scheduledAt: outboundMessages.scheduledAt,
+              canceledAt: outboundMessages.canceledAt,
+            })
             .from(jmapSubmissions)
+            .innerJoin(outboundMessages, eq(outboundMessages.id, jmapSubmissions.id))
             .where(
               and(
                 eq(jmapSubmissions.accountId, accountId),
@@ -166,6 +179,7 @@ export const submissionGet: MethodDef = {
             ),
           )
       : []
+    const now = new Date()
     const list = rows.map((r) => {
       const full: Record<string, unknown> = {
         id: r.id,
@@ -174,7 +188,7 @@ export const submissionGet: MethodDef = {
         threadId: r.threadId,
         envelope: r.envelope,
         sendAt: utcDate(r.sendAt),
-        undoStatus: 'final',
+        undoStatus: undoStatus(r, now),
         deliveryStatus: deliveryStatus(recipients.filter((x) => x.messageId === r.id)),
         dsnBlobIds: [],
         mdnBlobIds: [],
@@ -238,8 +252,16 @@ function submissionFilter(filter: unknown, depth: number): SQL {
       const ids = uuidsOnly(idsOf(v, k))
       const col = k === 'emailIds' ? jmapSubmissions.emailId : jmapSubmissions.threadId
       conds.push(ids.length ? inArray(col, ids) : sql`false`)
-    } else if (k === 'undoStatus') conds.push(v === 'final' ? sql`true` : sql`false`)
-    else if (k === 'before' || k === 'after') {
+    } else if (k === 'undoStatus') {
+      const pending = sql`(${outboundMessages.canceledAt} is null and ${outboundMessages.scheduledAt} > now())`
+      if (v === 'pending') conds.push(pending)
+      else if (v === 'canceled') conds.push(sql`${outboundMessages.canceledAt} is not null`)
+      else if (v === 'final') {
+        conds.push(
+          sql`(${outboundMessages.canceledAt} is null and not coalesce(${outboundMessages.scheduledAt} > now(), false))`,
+        )
+      } else throw invalidArguments('undoStatus must be pending, final or canceled')
+    } else if (k === 'before' || k === 'after') {
       if (typeof v !== 'string' || Number.isNaN(Date.parse(v)))
         throw invalidArguments(`${k} must be a UTCDate`)
       const d = new Date(v).toISOString()
@@ -280,6 +302,7 @@ export const submissionQuery: MethodDef = {
     const rows = await ctx.db
       .select({ id: jmapSubmissions.id })
       .from(jmapSubmissions)
+      .innerJoin(outboundMessages, eq(outboundMessages.id, jmapSubmissions.id))
       .where(and(...conds))
       .orderBy(...order, desc(jmapSubmissions.id))
     const ids = rows.map((r) => r.id)
@@ -300,22 +323,69 @@ function envelopeOf(
   v: unknown,
   fallback: string[],
   identityEmail: string,
-): { mailFrom: { email: string }; rcptTo: { email: string }[] } {
+  account: { address: string; plusAddressing: boolean },
+): Envelope {
   if (v === undefined || v === null) {
     return { mailFrom: { email: identityEmail }, rcptTo: fallback.map((email) => ({ email })) }
   }
-  const e = v as { mailFrom?: { email?: unknown }; rcptTo?: { email?: unknown }[] }
+  const e = v as {
+    mailFrom?: { email?: unknown; parameters?: unknown }
+    rcptTo?: { email?: unknown }[]
+  }
   if (!e.mailFrom || typeof e.mailFrom.email !== 'string' || !Array.isArray(e.rcptTo)) {
     throw new SetError('invalidProperties', 'Bad envelope', ['envelope'])
   }
-  if (e.mailFrom.email.toLowerCase() !== identityEmail) throw new SetError('forbiddenMailFrom')
+  if (!isOwnSender(account, e.mailFrom.email)) throw new SetError('forbiddenMailFrom')
   const rcpt = e.rcptTo.map((r) => {
     if (typeof r?.email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(r.email)) {
       throw new SetError('invalidRecipients', 'Bad recipient address')
     }
     return { email: r.email.toLowerCase() }
   })
-  return { mailFrom: { email: identityEmail }, rcptTo: rcpt }
+  const params = e.mailFrom.parameters
+  if (params !== undefined && params !== null) {
+    if (
+      typeof params !== 'object' ||
+      Array.isArray(params) ||
+      !Object.values(params).every((x) => x === null || typeof x === 'string')
+    ) {
+      throw new SetError('invalidProperties', 'Bad envelope parameters', ['envelope'])
+    }
+  }
+  return {
+    mailFrom: {
+      email: e.mailFrom.email.toLowerCase(),
+      ...(params ? { parameters: params as Record<string, string | null> } : {}),
+    },
+    rcptTo: rcpt,
+  }
+}
+
+type Envelope = {
+  mailFrom: { email: string; parameters?: Record<string, string | null> }
+  rcptTo: { email: string }[]
+}
+
+/**
+ * When the submission is released: a FUTURERELEASE hold in the envelope (RFC 8621 7.5), else
+ * the account's undo-send delay, else now (null).
+ */
+function releaseAt(envelope: Envelope, delaySeconds: number, now: Date): Date | null {
+  let hold: Date | null
+  try {
+    hold = holdUntil(envelope.mailFrom.parameters, now)
+  } catch (err) {
+    if (err instanceof HoldError) throw new SetError('invalidProperties', err.message, ['envelope'])
+    throw err
+  }
+  if (hold) return hold
+  return delaySeconds > 0 ? new Date(now.getTime() + delaySeconds * 1000) : null
+}
+
+/** pending until released (and cancelable), canceled, or final once delivery may have begun. */
+function undoStatus(m: { scheduledAt: Date | null; canceledAt: Date | null }, now: Date) {
+  if (m.canceledAt) return 'canceled'
+  return m.scheduledAt && m.scheduledAt > now ? 'pending' : 'final'
 }
 
 export const submissionSet: MethodDef = {
@@ -341,26 +411,30 @@ export const submissionSet: MethodDef = {
         } catch {
           throw new SetError('invalidProperties', 'Unknown email', ['emailId'])
         }
-        const address = ctx.account.address
-        if (message.from.length !== 1 || message.from[0]?.email.toLowerCase() !== address) {
-          throw new SetError('forbiddenFrom', `From must be ${address}`)
+        // The From header: the account's address or, with plus addressing, a sub-address of it.
+        const address = (message.from[0]?.email ?? '').toLowerCase()
+        if (message.from.length !== 1 || !isOwnSender(ctx.account, address)) {
+          throw new SetError('forbiddenFrom', `From must be ${ctx.account.address}`)
         }
         const fallback = [
           ...new Set(
             [...message.to, ...message.cc, ...message.bcc].map((a) => a.email.toLowerCase()),
           ),
         ]
-        const envelope = envelopeOf(obj.envelope, fallback, address)
+        const envelope = envelopeOf(obj.envelope, fallback, address, ctx.account)
         if (envelope.rcptTo.length === 0) throw new SetError('noRecipients')
         if (envelope.rcptTo.length > MAX_RECIPIENTS) throw new SetError('tooManyRecipients')
 
         const raw = dropHeaderFields(await ctx.store.raw(message), (name) => name === 'bcc')
+        const now = new Date()
+        const scheduledAt = releaseAt(envelope, ctx.account.sendDelaySeconds, now)
         let queued: Awaited<ReturnType<typeof ctx.queue.enqueue>>
         try {
           queued = await ctx.queue.enqueue({
+            scheduledAt,
             app: ctx.app,
             accountId: ctx.account.id,
-            mailFrom: address,
+            mailFrom: envelope.mailFrom.email,
             recipients: envelope.rcptTo.map((r) => r.email),
             raw,
             summary: {
@@ -389,14 +463,15 @@ export const submissionSet: MethodDef = {
             emailId,
             threadId: message.threadId,
             envelope,
+            sendAt: scheduledAt ?? now,
           })
           .returning()
         sent.set(cid, { id: queued.message.id, emailId })
         return {
           id: queued.message.id,
           threadId: message.threadId,
-          sendAt: utcDate(row?.sendAt ?? new Date()),
-          undoStatus: 'final',
+          sendAt: utcDate(row?.sendAt ?? now),
+          undoStatus: scheduledAt ? 'pending' : 'final',
         }
       },
       async update(id, patch) {
@@ -406,8 +481,18 @@ export const submissionSet: MethodDef = {
           .from(jmapSubmissions)
           .where(and(eq(jmapSubmissions.accountId, ctx.account.id), eq(jmapSubmissions.id, id)))
         if (!row) throw new SetError('notFound')
-        if (patch.undoStatus === 'canceled') throw new SetError('cannotUnsend')
-        throw new SetError('invalidProperties', 'Only undoStatus can change', Object.keys(patch))
+        const keys = Object.keys(patch)
+        if (keys.length !== 1 || patch.undoStatus !== 'canceled') {
+          throw new SetError('invalidProperties', 'Only undoStatus can change to canceled', keys)
+        }
+        // Undo send: allowed while the submission is pending (RFC 8621 7.5).
+        try {
+          await new EmailService(ctx.db, ctx.queue, ctx.store, ctx.logger).cancel(ctx.app, id)
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) throw new SetError('cannotUnsend')
+          throw err
+        }
+        return null
       },
       async destroy(id) {
         if (uuidsOnly([id]).length === 0) throw new SetError('notFound')

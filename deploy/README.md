@@ -48,6 +48,8 @@ the host ports changes.
    SUBMISSIONS_PORT=2465
    IMAP_PORT=2143
    IMAPS_PORT=2993
+   POP3_PORT=2110      # optional
+   POP3S_PORT=2995     # optional
    OUTBOUND_ENABLED=true
    ```
 
@@ -55,13 +57,37 @@ the host ports changes.
    (`openssl s_client -starttls smtp -connect 127.0.0.1:12525`).
 3. Cut over: stop Stalwart (`docker compose stop` in its folder), then in
    `.env` set `PUBLISH_SMTP=25`, `PUBLISH_SUBMISSION=587`,
-   `PUBLISH_SUBMISSIONS=465`, `PUBLISH_IMAP=143`, `PUBLISH_IMAPS=993` and
+   `PUBLISH_SUBMISSIONS=465`, `PUBLISH_IMAP=143`, `PUBLISH_IMAPS=993`
+   (with POP3 also `PUBLISH_POP3=110`, `PUBLISH_POP3S=995`) and
    `MAIL_HTTP_HOST=mail.bira.pizza` (after removing Stalwart's Traefik router
    for that host), and `docker compose up -d`.
 4. Check that the logs show the real client IP for both an IPv4 and an IPv6
    connection (the app sits on the IPv6 `mail` network for this).
 
 Rollback: clear the `PUBLISH_*` values, `docker compose up -d`, start Stalwart.
+
+### Mail client discovery and MTA-STS (after the cutover)
+
+The app answers Thunderbird autoconfig, Outlook autodiscover, Apple
+`.mobileconfig` (`/mobileconfig?email=`), the MTA-STS policy and HTTPS TLS
+reports (`/tlsrpt`) on any host that reaches it. To publish them for
+`bira.pizza` (needs Batu's approval, DNS changes):
+
+1. DNS (proxy off): `autoconfig`, `autodiscover` and `mta-sts` `.bira.pizza`
+   A/AAAA → the server, like `api.mail.bira.pizza`.
+2. `.env`: ``DISCOVERY_RULE=Host(`autoconfig.bira.pizza`) || Host(`autodiscover.bira.pizza`) || Host(`mta-sts.bira.pizza`)``,
+   then `docker compose up -d` and wait for the certificates.
+3. DNS TXT: `_mta-sts.bira.pizza` = `v=STSv1; id=<id>` (any new id whenever
+   the policy changes) and `_smtp._tls.bira.pizza` =
+   `v=TLSRPTv1; rua=mailto:tls-reports@bira.pizza,https://api.mail.bira.pizza/tlsrpt`.
+   Optional SRV records per domain are listed with the domain's DNS records.
+4. Start with `MTA_STS_MODE=testing` (default) and switch to `enforce` once
+   the TLS reports are clean for a couple of weeks.
+
+Thunderbird also finds `autoconfig.bira.pizza` for `<slug>.bira.pizza` and
+custom domains through their MX, so one host covers every domain.
+Outbound, the worker honours other domains' MTA-STS policies
+(`OUTBOUND_MTA_STS=true`); `false` only logs mismatches.
 
 | File | Content | Changed by |
 | --- | --- | --- |

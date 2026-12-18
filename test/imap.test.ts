@@ -3,8 +3,10 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { type AddressInfo, connect, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
 import { ImapFlow } from 'imapflow'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { mailAccounts } from '../src/db/schema.js'
 import { createImapServer } from '../src/imap/server.js'
 import { ImapStore } from '../src/imap/store.js'
 import { AccountAuthenticator } from '../src/jmap/auth.js'
@@ -343,5 +345,169 @@ describe('IMAP', () => {
     expect(fetched).toContain('FLAGS (\\Seen)')
     s.send('x7 LOGOUT\r\n')
     expect(await s.waitFor(/x7 OK/)).toContain('* BYE')
+  })
+})
+
+describe('IMAP extensions', () => {
+  const open: { close(): void }[] = []
+  afterEach(() => {
+    for (const s of open.splice(0)) s.close()
+  })
+  async function loggedIn() {
+    const a = await account()
+    const s = await rawSession()
+    open.push(s)
+    s.send(`a LOGIN ${a.address} "${PASSWORD}"\r\n`)
+    await s.waitFor(/a OK/)
+    s.take()
+    return { a, s }
+  }
+
+  it('LIST-STATUS, LIST-EXTENDED selection and return options', async () => {
+    const { a, s } = await loggedIn()
+    await store.deliver(a.account.id, mail('one'))
+    s.send('b LIST "" "*" RETURN (SUBSCRIBED STATUS (MESSAGES UNSEEN SIZE))\r\n')
+    const out = await s.waitFor(/b OK/)
+    expect(out).toMatch(
+      /\* LIST \(\\HasNoChildren \\Subscribed\) "\/" "INBOX"\r\n\* STATUS "INBOX" \(MESSAGES 1 UNSEEN 1 SIZE \d+\)/,
+    )
+    expect(out).toContain('* STATUS "Sent" (MESSAGES 0 UNSEEN 0 SIZE 0)')
+    s.take()
+    s.send('c LIST (SPECIAL-USE) "" "*"\r\n')
+    const special = await s.waitFor(/c OK/)
+    expect(special).not.toContain('"INBOX"')
+    expect(special).toContain('\\Sent')
+    expect(special).toContain('\\Trash')
+  })
+
+  it('ESEARCH and SEARCHRES', async () => {
+    const { a, s } = await loggedIn()
+    for (const subject of ['alpha', 'beta', 'alpha again']) {
+      await store.deliver(a.account.id, mail(subject))
+    }
+    s.send('b SELECT INBOX\r\n')
+    await s.waitFor(/b OK/)
+    s.take()
+    s.send('c UID SEARCH RETURN (MIN MAX COUNT ALL) SUBJECT alpha\r\n')
+    expect(await s.waitFor(/c OK/)).toContain('* ESEARCH (TAG "c") UID MIN 1 MAX 3 ALL 1,3 COUNT 2')
+    s.take()
+    s.send('d SEARCH RETURN () ALL\r\n')
+    expect(await s.waitFor(/d OK/)).toContain('* ESEARCH (TAG "d") ALL 1:3')
+    s.take()
+    s.send('e SEARCH RETURN (SAVE) SUBJECT beta\r\n')
+    const saved = await s.waitFor(/e OK/)
+    expect(saved).not.toContain('* SEARCH')
+    expect(saved).not.toContain('* ESEARCH')
+    s.take()
+    s.send('f UID FETCH $ (FLAGS)\r\n')
+    expect(await s.waitFor(/f OK/)).toMatch(/\* 2 FETCH \(UID 2 FLAGS \(\)\)/)
+  })
+
+  it('SORT by subject and reverse size', async () => {
+    const { a, s } = await loggedIn()
+    await store.deliver(a.account.id, mail('Re: banana'))
+    await store.deliver(a.account.id, mail('apple', 'a much longer body than the others here'))
+    await store.deliver(a.account.id, mail('cherry'))
+    s.send('b SELECT INBOX\r\n')
+    await s.waitFor(/b OK/)
+    s.take()
+    s.send('c SORT (SUBJECT) UTF-8 ALL\r\n')
+    expect(await s.waitFor(/c OK/)).toContain('* SORT 2 1 3')
+    s.take()
+    s.send('d UID SORT (REVERSE SIZE) UTF-8 ALL\r\n')
+    expect(await s.waitFor(/d OK/)).toMatch(/\* SORT 2 /)
+  })
+
+  it('CREATE-SPECIAL-USE refuses a second mailbox for a role', async () => {
+    const { s } = await loggedIn()
+    s.send('b CREATE "Old Sent" (USE (\\Sent))\r\n')
+    expect(await s.waitFor(/b (OK|NO)/)).toMatch(/b NO \[USEATTR\]/)
+    s.take()
+    s.send('c CREATE "Plain" (USE (\\Flagged))\r\n')
+    expect(await s.waitFor(/c (OK|NO)/)).toMatch(/c NO \[USEATTR\]/)
+    s.take()
+    s.send('d CAPABILITY\r\n')
+    expect(await s.waitFor(/d OK/)).toMatch(/LIST-STATUS.*ESEARCH.*SORT/)
+  })
+
+  it('CONDSTORE: HIGHESTMODSEQ, CHANGEDSINCE, UNCHANGEDSINCE and SEARCH MODSEQ', async () => {
+    const { a, s } = await loggedIn()
+    await store.deliver(a.account.id, mail('one'))
+    await store.deliver(a.account.id, mail('two'))
+    s.send('b SELECT INBOX (CONDSTORE)\r\n')
+    const sel = await s.waitFor(/b OK/)
+    const highest = Number(/HIGHESTMODSEQ (\d+)/.exec(sel)?.[1])
+    expect(highest).toBeGreaterThan(1)
+    s.take()
+    s.send('c STORE 1 +FLAGS (\\Flagged)\r\n')
+    const stored = await s.waitFor(/c OK/)
+    const mod1 = Number(/\* 1 FETCH \(FLAGS \(\\Flagged\) MODSEQ \((\d+)\)\)/.exec(stored)?.[1])
+    expect(mod1).toBeGreaterThan(highest)
+    s.take()
+    s.send(`d UID FETCH 1:* (FLAGS) (CHANGEDSINCE ${highest})\r\n`)
+    const changed = await s.waitFor(/d OK/)
+    expect(changed).toContain(`* 1 FETCH (UID 1 FLAGS (\\Flagged) MODSEQ (${mod1}))`)
+    expect(changed).not.toContain('* 2 FETCH')
+    s.take()
+    s.send(`e STORE 1,2 (UNCHANGEDSINCE ${highest}) +FLAGS.SILENT (\\Seen)\r\n`)
+    const cond = await s.waitFor(/e OK/)
+    expect(cond).toContain('e OK [MODIFIED 1]')
+    expect(cond).toMatch(/\* 2 FETCH \(MODSEQ \(\d+\)\)/)
+    s.take()
+    s.send(`f SEARCH MODSEQ ${mod1}\r\n`)
+    expect(await s.waitFor(/f OK/)).toMatch(/\* SEARCH 1 2 \(MODSEQ \d+\)/)
+  })
+
+  it('QRESYNC: VANISHED on expunge and on resync', async () => {
+    const { a, s } = await loggedIn()
+    for (const subject of ['one', 'two', 'three']) await store.deliver(a.account.id, mail(subject))
+    s.send('b ENABLE QRESYNC\r\n')
+    expect(await s.waitFor(/b OK/)).toContain('* ENABLED QRESYNC')
+    s.send('c SELECT INBOX\r\n')
+    const sel = await s.waitFor(/c OK/)
+    const validity = Number(/UIDVALIDITY (\d+)/.exec(sel)?.[1])
+    const before = Number(/HIGHESTMODSEQ (\d+)/.exec(sel)?.[1])
+    s.take()
+    s.send('d UID STORE 2 +FLAGS.SILENT (\\Deleted)\r\n')
+    await s.waitFor(/d OK/)
+    s.send('e EXPUNGE\r\n')
+    const exp = await s.waitFor(/e OK/)
+    expect(exp).toContain('* VANISHED 2')
+    expect(exp).not.toContain('EXPUNGE\r\n*')
+    s.send('f UNSELECT\r\n')
+    await s.waitFor(/f OK/)
+    s.take()
+    s.send(`g SELECT INBOX (QRESYNC (${validity} ${before} 1:3))\r\n`)
+    const resync = await s.waitFor(/g OK/)
+    expect(resync).toContain('* VANISHED (EARLIER) 2')
+    s.take()
+    s.send(`h UID FETCH 1:* (FLAGS) (CHANGEDSINCE ${before} VANISHED)\r\n`)
+    expect(await s.waitFor(/h OK/)).toContain('* VANISHED (EARLIER) 2')
+  })
+
+  it('QUOTA: GETQUOTAROOT, GETQUOTA, DELETED-STORAGE and APPEND over quota', async () => {
+    const { a, s } = await loggedIn()
+    await store.deliver(a.account.id, mail('one', 'x'.repeat(3000)))
+    s.send('b GETQUOTAROOT INBOX\r\n')
+    const out = await s.waitFor(/b OK/)
+    expect(out).toContain('* QUOTAROOT "INBOX" ""')
+    expect(out).toMatch(/\* QUOTA "" \(STORAGE \d+ 1048576\)/)
+    s.take()
+    s.send('c GETQUOTA ""\r\n')
+    expect(await s.waitFor(/c OK/)).toContain('* QUOTA ""')
+    s.take()
+    s.send('d SETQUOTA "" (STORAGE 1)\r\n')
+    expect(await s.waitFor(/d NO/)).toContain('[NOPERM]')
+    s.take()
+    s.send('e STATUS INBOX (DELETED DELETED-STORAGE)\r\n')
+    expect(await s.waitFor(/e OK/)).toContain('(DELETED 0 DELETED-STORAGE 0)')
+    s.take()
+    await t.db
+      .update(mailAccounts)
+      .set({ quotaBytes: 1000 })
+      .where(eq(mailAccounts.id, a.account.id))
+    const msg = mail('two').toString()
+    s.send(`f APPEND INBOX {${Buffer.byteLength(msg)}+}\r\n${msg}\r\n`)
+    expect(await s.waitFor(/f NO/)).toContain('[OVERQUOTA]')
   })
 })

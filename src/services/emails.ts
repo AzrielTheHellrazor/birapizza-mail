@@ -15,6 +15,7 @@ import {
 import { ApiError, notFound } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
+import { addTracking, type TrackingTokens } from '../tracking/tracking.js'
 import type { UnsubscribeTokens } from '../unsubscribe/token.js'
 import { recordEmailEvents } from '../webhooks/events.js'
 import { assertOwnAddress, domainOf } from './domains.js'
@@ -77,6 +78,34 @@ const baseEmail = {
    * one recipient, since the link names who unsubscribes.
    */
   unsubscribe: z.boolean().optional(),
+  /**
+   * Delivery TTL: seconds, or `30s`/`15m`/`2h`/`1d`. Recipients not delivered within it (counted
+   * from `scheduled_at` when given) are dropped with `email.expired`; the message also gets an
+   * `Expires:` header (RFC 4021).
+   */
+  ttl: z
+    .union([
+      z.number().int(),
+      z.string().regex(/^\d+(s|m|h|d)$/, 'seconds or a duration like 15m, 2h, 1d'),
+    ])
+    .optional(),
+  /** Open / click tracking of the HTML body; missing keys follow the app's defaults. */
+  tracking: z.object({ opens: z.boolean().optional(), clicks: z.boolean().optional() }).optional(),
+}
+
+/** RFC 5322 date-time in UTC. */
+const rfc5322Date = (d: Date) => d.toUTCString().replace('GMT', '+0000')
+
+const TTL_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400 }
+/** Shortest and longest delivery TTL. The queue gives up after 5 days anyway. */
+export const MIN_TTL_SECONDS = 30
+export const MAX_TTL_SECONDS = 5 * 86_400
+
+/** `ttl` in seconds. */
+export function ttlSeconds(ttl: number | string): number {
+  if (typeof ttl === 'number') return ttl
+  const m = /^(\d+)([smhd])$/.exec(ttl)
+  return Number(m?.[1]) * (TTL_UNITS[m?.[2] ?? 's'] ?? 1)
 }
 
 const needsBody = (e: { html?: string; text?: string }) =>
@@ -140,10 +169,13 @@ const formatAddress = (a: { name: string; address: string }) =>
   a.name ? `"${a.name.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}" <${a.address}>` : a.address
 
 export interface BuiltEmail {
+  /** Outbound message id, fixed in advance when tracking links need it. */
+  id?: string
   raw: Buffer
   mailFrom: string
   recipients: string[]
   scheduledAt: Date | null
+  expiresAt: Date | null
   summary: {
     fromHeader: string
     subject: string
@@ -167,6 +199,7 @@ export class EmailService {
     private readonly logger: Logger,
     private readonly now: () => Date = () => new Date(),
     private readonly unsubscribe?: { tokens: UnsubscribeTokens; baseUrl: string },
+    private readonly tracking?: { tokens: TrackingTokens; baseUrl: string },
   ) {}
 
   /** Validates and composes one message. Throws 422 on semantic errors. */
@@ -220,6 +253,39 @@ export class EmailService {
       if (scheduledAt.getTime() <= now) scheduledAt = null
     }
 
+    let expiresAt: Date | null = null
+    if (input.ttl !== undefined) {
+      const seconds = ttlSeconds(input.ttl)
+      if (!Number.isFinite(seconds) || seconds < MIN_TTL_SECONDS || seconds > MAX_TTL_SECONDS) {
+        throw invalid(
+          'ttl',
+          `Between ${MIN_TTL_SECONDS} seconds and ${MAX_TTL_SECONDS / 86_400} days`,
+        )
+      }
+      expiresAt = new Date((scheduledAt ?? this.now()).getTime() + seconds * 1000)
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'expires') delete headers[name]
+      }
+      headers.Expires = rfc5322Date(expiresAt)
+    }
+
+    // Open / click tracking (decision Y5): per send, else the app default; HTML bodies only.
+    const opens = input.tracking?.opens ?? app.trackOpens
+    const clicks = input.tracking?.clicks ?? app.trackClicks
+    let html = input.html
+    let id: string | undefined
+    if ((opens || clicks) && html !== undefined && this.tracking) {
+      id = randomUUID()
+      html = addTracking(html, {
+        messageId: id,
+        recipient: recipients.length === 1 ? (recipients[0] as string) : '*',
+        opens,
+        clicks,
+        tokens: this.tracking.tokens,
+        baseUrl: this.tracking.baseUrl,
+      })
+    }
+
     const raw = await new MailComposer({
       from: formatAddress(sender),
       to: to.map(formatAddress),
@@ -227,7 +293,7 @@ export class EmailService {
       replyTo: replyTo.map(formatAddress),
       subject: input.subject,
       text: input.text,
-      html: input.html,
+      html,
       headers,
       messageId: `<${randomUUID()}@${domainOf(sender.address)}>`,
       date: scheduledAt ?? this.now(),
@@ -241,10 +307,12 @@ export class EmailService {
       .build()
 
     return {
+      ...(id ? { id } : {}),
       raw,
       mailFrom: sender.address,
       recipients,
       scheduledAt,
+      expiresAt,
       summary: {
         fromHeader: formatAddress(sender),
         subject: input.subject,
@@ -264,12 +332,14 @@ export class EmailService {
       .from(mailAccounts)
       .where(and(eq(mailAccounts.appId, app.id), eq(mailAccounts.address, email.mailFrom)))
     const { message } = await this.queue.enqueue({
+      id: email.id,
       app,
       accountId: account?.id ?? null,
       mailFrom: email.mailFrom,
       recipients: email.recipients,
       raw: email.raw,
       scheduledAt: email.scheduledAt,
+      expiresAt: email.expiresAt,
       summary: email.summary,
     })
     if (account) {
@@ -498,6 +568,7 @@ export function serializeEmail(
     message_id: m.messageIdHeader,
     created_at: m.createdAt.toISOString(),
     scheduled_at: m.scheduledAt?.toISOString() ?? null,
+    expires_at: m.expiresAt?.toISOString() ?? null,
     last_event: lastEvent,
     ...(recipients
       ? {

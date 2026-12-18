@@ -20,8 +20,12 @@ export const WEBHOOK_EVENTS = [
   'email.bounced',
   'email.suppressed',
   'email.canceled',
+  'email.expired',
   'email.complained',
+  'email.opened',
+  'email.clicked',
   'email.received',
+  'account.quota_warning',
 ] as const
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]
 
@@ -34,7 +38,10 @@ const EVENT_FOR: Record<string, WebhookEvent> = {
   bounced: 'email.bounced',
   suppressed: 'email.suppressed',
   canceled: 'email.canceled',
+  expired: 'email.expired',
   complained: 'email.complained',
+  opened: 'email.opened',
+  clicked: 'email.clicked',
 }
 
 export interface EmailEventInput {
@@ -43,6 +50,8 @@ export interface EmailEventInput {
   recipient: string
   type: string
   detail?: string | null
+  /** Extra webhook payload fields, not stored (e.g. `machine` for opens and clicks). */
+  data?: Record<string, unknown>
 }
 
 /** Enqueues a delivery of `payload` to every enabled endpoint of the app subscribed to `type`. */
@@ -74,7 +83,7 @@ async function fanOut(db: Executor, appId: string, type: WebhookEvent, payloads:
  */
 export async function recordEmailEvents(db: Executor, events: EmailEventInput[]): Promise<void> {
   if (events.length === 0) return
-  await db.insert(emailEvents).values(events)
+  await db.insert(emailEvents).values(events.map(({ data: _data, ...e }) => e))
 
   const ids = [...new Set(events.map((e) => e.messageId))]
   const summaries = new Map(
@@ -99,6 +108,7 @@ export async function recordEmailEvents(db: Executor, events: EmailEventInput[])
       created_at: m.createdAt.toISOString(),
       recipient: e.recipient,
       ...(e.detail ? { detail: e.detail } : {}),
+      ...e.data,
       ...(type === 'email.scheduled' ? { scheduled_at: m.scheduledAt?.toISOString() } : {}),
     })
     groups.set(key, group)
@@ -127,4 +137,14 @@ export async function recordReceived(db: Executor, accountId: string, messageId:
       size: message.size,
     },
   ])
+}
+
+/** Queues an account-level webhook event such as `account.quota_warning`. */
+export async function recordAccountEvent(
+  db: Executor,
+  appId: string,
+  type: Extract<WebhookEvent, `account.${string}`>,
+  data: object,
+) {
+  await fanOut(db, appId, type, [data])
 }

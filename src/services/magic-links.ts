@@ -95,6 +95,7 @@ export class MagicLinkService {
       from: input.from,
       to: email,
       category: 'magic_link',
+      ttlSeconds: ttl * 60,
       rendered: own
         ? {
             subject: input.subject ?? rendered.subject,

@@ -1,3 +1,4 @@
+import { simpleParser } from 'mailparser'
 import {
   SMTPServer,
   type SMTPServerAddress,
@@ -8,8 +9,14 @@ import type { Forwarder } from '../forwarding/forwarder.js'
 import { Srs } from '../forwarding/srs.js'
 import { hasFeature } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
+import { CATCH_ALL_KEYWORD, plusKeyword } from '../lib/plus.js'
+import { logTlsReport, parseTlsReport } from '../protocols/mta-sts.js'
 import type { AccountService } from '../services/accounts.js'
 import type { MessageStore } from '../services/messages.js'
+import { QuotaExceededError, type QuotaService } from '../services/quota.js'
+import { evaluateRules, headerMap, type RuleMessage } from '../services/rules.js'
+import type { VacationService } from '../services/vacation.js'
+import { type ParsedMessage, parseMessage } from '../store/parse.js'
 import {
   type AuthCheck,
   checkAuth,
@@ -45,7 +52,16 @@ export interface InboundSmtpOptions {
   spam?: SpamChecker
   /** Account forwarding. Without it forwarding settings are ignored. */
   forwarding?: { forwarder: Forwarder; srs: Srs }
+  /** Address whose mail is TLS reports (RFC 8460): parsed and logged, never stored. */
+  tlsReportAddress?: string
+  /** Storage quotas: full mailboxes get 452 4.2.2 at RCPT, and a warning at 90%. */
+  quota?: QuotaService
+  /** Out-of-office replies (JMAP VacationResponse). */
+  vacation?: VacationService
 }
+
+/** Rspamd score from which mail that reached its account through a catch-all is junk. */
+export const CATCH_ALL_JUNK_SCORE = 4
 
 /** Scanner headers a sender could set to look clean; ours replace them. */
 const isSpamHeader = (name: string) =>
@@ -142,6 +158,28 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
     return Srs.isSrs(local) && opts.forwarding.srs.reverse(local) !== null
   }
 
+  const reportSink = opts.tlsReportAddress?.toLowerCase()
+  const isReportSink = (address: string) =>
+    reportSink !== undefined && address.trim().toLowerCase() === reportSink
+
+  async function readTlsReports(raw: Buffer, session: SMTPServerSession): Promise<void> {
+    try {
+      const parsed = await simpleParser(raw)
+      const parts = parsed.attachments.filter(
+        (a) => /tlsrpt|json|gzip/i.test(a.contentType) || /\.json(\.gz)?$/i.test(a.filename ?? ''),
+      )
+      if (parts.length === 0) throw new Error('no report attachment')
+      for (const part of parts) logTlsReport(opts.logger, parseTlsReport(part.content), 'mail')
+    } catch (err) {
+      opts.logger.warn('tls report unreadable', {
+        via: 'mail',
+        session: session.id,
+        from: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
+        error: String(err),
+      })
+    }
+  }
+
   return new SMTPServer({
     name: opts.hostname,
     banner: 'biramail ESMTP',
@@ -175,9 +213,10 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
       if (session.envelope.rcptTo.length >= maxRecipients) {
         return callback(smtpError(452, '4.5.3 Too many recipients'))
       }
+      if (isReportSink(address.address)) return callback()
       opts.accounts
         .findForDelivery(address.address)
-        .then((found) => {
+        .then(async (found) => {
           if (found === 'unknown-domain') {
             return callback(smtpError(550, '5.7.1 Relaying denied'))
           }
@@ -185,6 +224,20 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (!found) return callback(smtpError(550, '5.1.1 No such user'))
           if (found.app.status !== 'active' || !hasFeature(found.app, 'mailboxes')) {
             return callback(smtpError(550, '5.2.1 Mailbox disabled'))
+          }
+          // Full: a temporary failure, so the sender retries once there is room (decision Y4).
+          if (opts.quota) {
+            try {
+              await opts.quota.assertRoom(found.account.id)
+            } catch (err) {
+              if (!(err instanceof QuotaExceededError)) throw err
+              opts.logger.info('smtp rcpt over quota', {
+                app_id: found.app.id,
+                account_id: found.account.id,
+                scope: err.scope,
+              })
+              return callback(smtpError(452, '4.2.2 Mailbox full, try again later'))
+            }
           }
           callback()
         })
@@ -232,7 +285,28 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (spam.action === 'defer') return callback(smtpError(451, spam.message))
           const junk = verdict.action === 'junk' || spam.action === 'junk'
           const extraHeaders = (auth?.headers ?? '') + (scan ? spamHeaders(scan, junk) : '')
+          // Parsed once, only when a rule or vacation reply needs it.
+          let parsed: Promise<ParsedMessage> | undefined
+          const parsedMessage = () => {
+            parsed ??= parseMessage(raw)
+            return parsed
+          }
+          const ruleMessage = async (): Promise<RuleMessage> => {
+            const p = await parsedMessage()
+            return {
+              from: p.from.map((a) => a.email),
+              to: p.to.map((a) => a.email),
+              cc: p.cc.map((a) => a.email),
+              subject: p.subject ?? '',
+              size: raw.length,
+              headers: headerMap(raw),
+            }
+          }
           for (const rcpt of session.envelope.rcptTo) {
+            if (isReportSink(rcpt.address)) {
+              await readTlsReports(raw, session)
+              continue
+            }
             const found = await opts.accounts.findForDelivery(rcpt.address)
             if (!found && isSrsBounce(rcpt.address)) {
               // The forwarding target rejected after accepting. The outbound queue already
@@ -245,12 +319,41 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               continue
             }
             if (!found || found === 'unknown-domain') continue // removed since RCPT
+            const sender = session.envelope.mailFrom ? session.envelope.mailFrom.address : ''
+            // Filter rules (decision Y3) see non-junk mail only.
+            const rules =
+              !junk && found.account.rules.length > 0
+                ? evaluateRules(found.account.rules, await ruleMessage())
+                : null
+            const ruleJunk = rules?.junk === true
             const withTrace = Buffer.concat([
               Buffer.from(
                 traceHeaders(session, opts.hostname, found.account.address, extraHeaders),
               ),
               raw,
             ])
+            if (rules && rules.forwardTo.length > 0 && !ruleJunk) {
+              if (opts.forwarding && hasFeature(found.app, 'forwarding')) {
+                await opts.forwarding.forwarder.forward({
+                  app: found.app,
+                  account: found.account,
+                  sender,
+                  raw: withTrace.subarray(withTrace.indexOf('\r\n') + 2),
+                  previous: raw,
+                  junk: false,
+                  targets: rules.forwardTo,
+                })
+              }
+            }
+            if (rules?.discard) {
+              opts.logger.info('smtp discarded by rule', {
+                session: session.id,
+                app_id: found.app.id,
+                account_id: found.account.id,
+                rules: rules.matched,
+              })
+              continue
+            }
             const fwd =
               opts.forwarding && hasFeature(found.app, 'forwarding')
                 ? await opts.forwarding.forwarder.forward({
@@ -260,7 +363,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
                     // Without our Return-Path: the next hop adds its own (RFC 5321 4.4).
                     raw: withTrace.subarray(withTrace.indexOf('\r\n') + 2),
                     previous: raw,
-                    junk,
+                    junk: junk || ruleJunk,
                   })
                 : null
             if (fwd?.forwarded && !found.account.forwardKeepCopy) {
@@ -272,10 +375,36 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               })
               continue
             }
-            const mailboxIds = junk
+            // Catch-all domains draw dictionary spam: a lower score already counts as junk.
+            const rcptJunk =
+              junk ||
+              ruleJunk ||
+              (found.catchAll === true && (scan?.score ?? 0) >= CATCH_ALL_JUNK_SCORE)
+            const ruleBox =
+              !rcptJunk && rules?.mailbox
+                ? await opts.store.findMailboxByPath(found.account.id, rules.mailbox)
+                : null
+            // `ali+faturalar@` lands in a top-level "faturalar" folder when there is one.
+            const tagBox =
+              !rcptJunk && found.tag
+                ? await opts.store.findMailboxByName(found.account.id, found.tag)
+                : null
+            const mailboxIds = rcptJunk
               ? [(await opts.store.resolveMailbox(found.account.id, 'junk')).id]
-              : undefined
-            const message = await opts.store.deliver(found.account.id, withTrace, { mailboxIds })
+              : ruleBox
+                ? [ruleBox.id]
+                : tagBox
+                  ? [tagBox.id]
+                  : undefined
+            const keywords = [
+              ...(found.tag ? [plusKeyword(found.tag)] : []),
+              ...(found.catchAll ? [CATCH_ALL_KEYWORD] : []),
+              ...(rules && !rcptJunk ? rules.keywords : []),
+            ]
+            const message = await opts.store.deliver(found.account.id, withTrace, {
+              mailboxIds,
+              keywords,
+            })
             opts.logger.info('smtp delivered', {
               session: session.id,
               remote_ip: session.remoteAddress,
@@ -285,13 +414,34 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               to: found.account.address,
               message_id: message.id,
               size: withTrace.length,
-              junk,
+              junk: rcptJunk,
+              ...(found.tag ? { tag: found.tag } : {}),
+              ...(found.catchAll ? { catch_all: true } : {}),
+              ...(rules?.matched.length ? { rules: rules.matched } : {}),
             })
+            if (opts.vacation && !rcptJunk) {
+              await opts.vacation
+                .maybeReply({
+                  app: found.app,
+                  account: found.account,
+                  recipient: rcpt.address,
+                  sender,
+                  headers: headerMap(raw),
+                  parsed: await parsedMessage(),
+                  junk: rcptJunk,
+                })
+                .catch((err) => opts.logger.error('vacation reply error', { error: String(err) }))
+            }
+            if (opts.quota) {
+              await opts.quota
+                .checkWarning(found.account.id, opts.store)
+                .catch((err) => opts.logger.error('quota warning failed', { error: String(err) }))
+            }
             opts.onDelivered?.({
               accountId: found.account.id,
               messageId: message.id,
               raw: withTrace,
-              junk,
+              junk: rcptJunk,
             })
           }
           callback()
