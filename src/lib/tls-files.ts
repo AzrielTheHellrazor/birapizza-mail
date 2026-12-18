@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createSecureContext } from 'node:tls'
 import type { Logger } from './logger.js'
 
@@ -91,5 +91,29 @@ export class TlsFiles {
         return `${s.size}:${s.mtimeMs}`
       })
       .join('|')
+  }
+}
+
+/**
+ * Waits until both files exist. On a fresh install the proxy fetches the mail host's
+ * certificate only after DNS points to the server, so the mail listeners start a little later
+ * instead of the service crashing in a loop.
+ */
+export async function waitForFiles(
+  files: string[],
+  logger: Logger,
+  opts: { intervalMs?: number; exists?: (path: string) => boolean } = {},
+): Promise<void> {
+  const exists = opts.exists ?? ((p: string) => existsSync(p))
+  const interval = opts.intervalMs ?? 10_000
+  let waited = 0
+  while (!files.every((f) => exists(f))) {
+    if (waited % 60_000 === 0) {
+      logger.warn('waiting for the mail TLS certificate; mail ports start once it exists', {
+        files: files.filter((f) => !exists(f)),
+      })
+    }
+    await new Promise((r) => setTimeout(r, interval))
+    waited += interval
   }
 }

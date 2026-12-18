@@ -16,7 +16,7 @@ import { setBaseDomain } from './lib/base-domain.js'
 import { setBrandName } from './lib/brand.js'
 import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
-import { TlsFiles } from './lib/tls-files.js'
+import { TlsFiles, waitForFiles } from './lib/tls-files.js'
 import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
 import { handleComplaint, looksLikeArf, parseComplaint } from './outbound/feedback.js'
@@ -95,6 +95,9 @@ const inboundQueue = new OutboundQueue(db, blobs, outboundScan)
 const forwarder = new Forwarder(inboundQueue, srs, logger)
 // One key/certificate pair for every mail listener, re-read hourly so a renewed
 // certificate is served without a restart.
+if (config.SMTP_TLS_KEY_FILE && config.SMTP_TLS_CERT_FILE) {
+  await waitForFiles([config.SMTP_TLS_KEY_FILE, config.SMTP_TLS_CERT_FILE], logger)
+}
 const tlsFiles =
   config.SMTP_TLS_KEY_FILE && config.SMTP_TLS_CERT_FILE
     ? new TlsFiles(config.SMTP_TLS_KEY_FILE, config.SMTP_TLS_CERT_FILE, logger)
