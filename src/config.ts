@@ -6,10 +6,14 @@ const ConfigSchema = z.object({
   ADMIN_TOKEN: z.string().min(32, 'ADMIN_TOKEN must be at least 32 characters'),
   MAIL_BASE_DOMAIN: z
     .string()
-    .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/, 'MAIL_BASE_DOMAIN must be a lowercase domain')
-    .default('mail.bira.pizza'),
+    .regex(
+      /^[a-z0-9.-]+\.[a-z]{2,}$/,
+      'MAIL_BASE_DOMAIN must be a lowercase domain, e.g. example.com',
+    ),
+  /** Product name shown in protocol greetings, pages and snippets. Default: biramail. */
+  BRAND_NAME: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).max(40).optional()),
   /**
-   * Slug of the app whose primary domain is MAIL_BASE_DOMAIN itself (e.g. `bira` -> `@bira.pizza`).
+   * Slug of the app whose primary domain is MAIL_BASE_DOMAIN itself (e.g. `main` -> `@example.com`).
    * Other apps get `<slug>.<MAIL_BASE_DOMAIN>`.
    */
   BASE_DOMAIN_APP: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),

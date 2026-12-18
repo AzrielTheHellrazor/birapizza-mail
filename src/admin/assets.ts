@@ -2,6 +2,8 @@
 // The script builds all DOM with textContent (never innerHTML with data), and the page is
 // served with a CSP that allows only these same-origin files.
 
+import { brandName, PRODUCT, SDK_PACKAGE } from '../lib/brand.js'
+
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 
 export function loginHtml(opts: { error?: string; info?: string; next?: string } = {}): string {
@@ -13,9 +15,9 @@ export function loginHtml(opts: { error?: string; info?: string; next?: string }
       : ''
   return `<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>biramail · giriş</title><link rel="stylesheet" href="/console/app.css"></head>
+<title>${escapeHtml(brandName())} · giriş</title><link rel="stylesheet" href="/console/app.css"></head>
 <body class="login"><div class="login-col">
-<h1>biramail</h1>
+<h1>${escapeHtml(brandName())}</h1>
 ${msg}
 <form method="post" action="/console/login/email" class="card login-card">
 <h2>E-posta ile giriş</h2>${next}
@@ -38,12 +40,12 @@ ${msg}
 </div></body></html>`
 }
 
-export const PANEL_HTML = `<!doctype html>
+export const panelHtml = () => `<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>biramail</title><link rel="stylesheet" href="/console/app.css"></head>
-<body>
+<title>${escapeHtml(brandName())}</title><link rel="stylesheet" href="/console/app.css"></head>
+<body data-brand="${escapeHtml(brandName())}" data-product="${PRODUCT}" data-sdk="${SDK_PACKAGE}">
 <header>
-  <strong>biramail</strong>
+  <strong>${escapeHtml(brandName())}</strong>
   <nav id="nav">
     <a href="#/" data-admin>Genel bakış</a>
     <a href="#/apps">Uygulamalar</a>
@@ -105,6 +107,9 @@ textarea{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-
 
 export const PANEL_JS = `'use strict'
 const $main = document.getElementById('main')
+const BRAND = document.body.dataset.brand
+const PRODUCT = document.body.dataset.product
+const SDK_PACKAGE = document.body.dataset.sdk
 const LEVELS = ['info', 'warn', 'error']
 const CATEGORIES = ['http', 'smtp_in', 'outbound', 'webhook', 'jmap', 'imap', 'system']
 const STATUSES = ['queued', 'delivered', 'bounced', 'suppressed', 'canceled', 'expired']
@@ -968,7 +973,7 @@ function renderSetupResult(r) {
     r.webhook ? copyBox('Webhook imza anahtarı (BIRAMAIL_WEBHOOK_SECRET)', r.webhook.secret) : '',
     h('h2', {}, 'Kodunuza ekleyin'),
     h('p', { class: 'muted' }, 'API Resend ile uyumludur. Gönderen adresi örneklerde ', h('span', { class: 'mono' }, g.from), '. Ayrıntılar: ', h('a', { href: g.docs_url, target: '_blank', rel: 'noopener' }, 'Dev Guide'), '.'),
-    copyBox('TypeScript SDK (@birapizza/mail)', g.snippets.typescript),
+    copyBox('TypeScript SDK (' + SDK_PACKAGE + ')', g.snippets.typescript),
     copyBox('fetch', g.snippets.fetch),
     copyBox('curl', g.snippets.curl),
     h('h2', {}, 'Yapay zekâ ile kurun (MCP)'),
@@ -1081,15 +1086,15 @@ async function pageMcp() {
     h('p', { class: 'muted' }, 'Claude ve benzeri istemciler bu adrese bağlanır. Araçlar panelin yapabildiği işlerle sınırlıdır.'),
     copyBox('MCP adresi', url),
     h('h2', {}, 'claude.ai, Claude Desktop ve mobil'),
-    h('p', {}, 'Ayarlar > Bağlayıcılar > Özel bağlayıcı ekle: adı biramail, adresi yukarıdaki MCP adresi. Bağlan dediğinde bu panelin giriş ekranı açılır; giriş yapıp erişimi (her şey ya da tek uygulama) seçersin. Anahtar gerekmez.'),
+    h('p', {}, 'Ayarlar > Bağlayıcılar > Özel bağlayıcı ekle: adı ' + BRAND + ', adresi yukarıdaki MCP adresi. Bağlan dediğinde bu panelin giriş ekranı açılır; giriş yapıp erişimi (her şey ya da tek uygulama) seçersin. Anahtar gerekmez.'),
     h('h2', {}, 'Claude Code'),
-    h('p', { class: 'muted' }, 'Aynı OAuth girişiyle bağlanır (komuttan sonra /mcp içinde biramail için Authenticate). Anahtarla bağlanmak istersen aşağıdaki yolu kullan.'),
-    copyBox('Claude Code (OAuth)', 'claude mcp add --transport http biramail ' + url),
+    h('p', { class: 'muted' }, 'Aynı OAuth girişiyle bağlanır (komuttan sonra /mcp içinde ' + PRODUCT + ' için Authenticate). Anahtarla bağlanmak istersen aşağıdaki yolu kullan.'),
+    copyBox('Claude Code (OAuth)', 'claude mcp add --transport http ' + PRODUCT + ' ' + url),
   ]
   if (isAdmin()) {
     parts.push(
       h('p', {}, 'Anahtarla: yönetici olarak ADMIN_TOKEN, bir uygulamanın koduna ait işler için o uygulamanın API anahtarı.'),
-      copyBox('Claude Code (anahtar)', 'claude mcp add --transport http biramail-admin ' + url + ' --header "Authorization: Bearer $BIRAMAIL_ADMIN_TOKEN"'),
+      copyBox('Claude Code (anahtar)', 'claude mcp add --transport http ' + PRODUCT + '-admin ' + url + ' --header "Authorization: Bearer $BIRAMAIL_ADMIN_TOKEN"'),
     )
   } else {
     const { tokens } = await api('GET', '/tokens')
@@ -1102,7 +1107,7 @@ async function pageMcp() {
         await pageMcp()
         document.getElementById('mcp-new').replaceChildren(
           h('div', { class: 'secret' }, 'Anahtar yalnız şimdi gösterilir.'),
-          copyBox('Claude Code (anahtar)', 'claude mcp add --transport http biramail ' + url + ' --header "Authorization: Bearer ' + r.token.token + '"'))
+          copyBox('Claude Code (anahtar)', 'claude mcp add --transport http ' + PRODUCT + ' ' + url + ' --header "Authorization: Bearer ' + r.token.token + '"'))
       } }, h('label', {}, 'Yeni anahtar', name), h('button', {}, 'Oluştur')),
       h('div', { id: 'mcp-new' }),
       tokens.length

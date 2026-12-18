@@ -2,7 +2,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { z } from 'zod'
-import { loginHtml, PANEL_CSS, PANEL_HTML, PANEL_JS } from '../admin/assets.js'
+import { loginHtml, PANEL_CSS, PANEL_JS, panelHtml } from '../admin/assets.js'
 import {
   ADMIN_COOKIE,
   type AdminSessions,
@@ -116,7 +116,7 @@ export function consoleRoutes(deps: {
   return new Hono()
     .get('/', async (c) => {
       if (!(await role(c))) return c.redirect('/console/login')
-      return page(c, PANEL_HTML, html)
+      return page(c, panelHtml(), html)
     })
     .get('/app.js', (c) => page(c, PANEL_JS, 'text/javascript; charset=utf-8'))
     .get('/app.css', (c) => page(c, PANEL_CSS, 'text/css; charset=utf-8'))

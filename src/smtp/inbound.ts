@@ -7,6 +7,7 @@ import {
 } from 'smtp-server'
 import type { Forwarder } from '../forwarding/forwarder.js'
 import { Srs } from '../forwarding/srs.js'
+import { brandName } from '../lib/brand.js'
 import { hasFeature } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
 import { CATCH_ALL_KEYWORD, plusKeyword } from '../lib/plus.js'
@@ -28,7 +29,7 @@ import { IpLimiter, type IpLimitOptions } from './ip-limits.js'
 import { type SpamChecker, type SpamResult, spamHeaders, spamVerdict } from './spam.js'
 
 export interface InboundSmtpOptions {
-  /** Name we announce in the banner and in Received headers, e.g. mx.mail.bira.pizza */
+  /** Name we announce in the banner and in Received headers, e.g. mail.example.com */
   hostname: string
   maxMessageBytes: number
   maxRecipients?: number
@@ -97,7 +98,7 @@ function traceHeaders(
     `Delivered-To: ${recipient}\r\n` +
     extraHeaders +
     `Received: from ${helo} (${session.clientHostname} [${session.remoteAddress}])\r\n` +
-    `\tby ${hostname} (biramail) with ${proto} id ${session.id}\r\n` +
+    `\tby ${hostname} (${brandName()}) with ${proto} id ${session.id}\r\n` +
     `\tfor <${recipient}>; ${date}\r\n`
   )
 }
@@ -182,7 +183,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
 
   return new SMTPServer({
     name: opts.hostname,
-    banner: 'biramail ESMTP',
+    banner: `${brandName()} ESMTP`,
     size: opts.maxMessageBytes,
     authOptional: true,
     disabledCommands: opts.tls ? ['AUTH'] : ['AUTH', 'STARTTLS'],

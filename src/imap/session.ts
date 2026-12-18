@@ -3,6 +3,7 @@ import { TLSSocket } from 'node:tls'
 import type { App, MailAccount, Message } from '../db/schema.js'
 import type { AccountAuthenticator } from '../jmap/auth.js'
 import type { PushHub } from '../jmap/push.js'
+import { brandName } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
 import { QuotaExceededError } from '../services/quota.js'
 import { type ParsedMessage, parseMessage } from '../store/parse.js'
@@ -168,7 +169,7 @@ export class ImapSession {
     })
     this.attach(socket)
     this.write(
-      `* OK [CAPABILITY ${this.capabilities().join(' ')}] ${o.hostname} biramail IMAP ready\r\n`,
+      `* OK [CAPABILITY ${this.capabilities().join(' ')}] ${o.hostname} ${brandName()} IMAP ready\r\n`,
     )
     this.touch()
   }
@@ -350,7 +351,9 @@ export class ImapSession {
         this.socket.end()
         return
       case 'ID':
-        this.write(`* ID ("name" "biramail")\r\n${tag} OK ID completed\r\n`)
+        this.write(
+          `* ID ("name" "${brandName().replace(/["\\]/g, '')}")\r\n${tag} OK ID completed\r\n`,
+        )
         return
       case 'ENABLE': {
         this.need('auth', 'selected')

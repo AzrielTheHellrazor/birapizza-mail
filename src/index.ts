@@ -13,6 +13,7 @@ import { ImapStore } from './imap/store.js'
 import { AccountAuthenticator } from './jmap/auth.js'
 import { PushHub } from './jmap/push.js'
 import { setBaseDomain } from './lib/base-domain.js'
+import { setBrandName } from './lib/brand.js'
 import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
 import { TlsFiles } from './lib/tls-files.js'
@@ -47,6 +48,7 @@ const blobs = new FsBlobStore(config.BLOB_DIR)
 
 await runMigrations(db)
 setBaseDomain(config.MAIL_BASE_DOMAIN)
+setBrandName(config.BRAND_NAME)
 
 const logSink = config.LOG_STORE
   ? new LogSink(db, { retentionDays: config.LOG_RETENTION_DAYS, fallback: stdoutLogger })
