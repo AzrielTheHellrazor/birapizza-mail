@@ -6,6 +6,8 @@ import { parseBody, parseWith } from '../../lib/validation.js'
 import { type AccountService, serializeAccount } from '../../services/accounts.js'
 import type { AppEnv } from '../../types.js'
 
+/** Longest undo-send window. */
+const MAX_SEND_DELAY_SECONDS = 300
 const displayNameSchema = z.string().trim().min(1).max(200).nullable()
 
 const CreateBody = z.object({
@@ -32,13 +34,16 @@ function updateBody(maxForwardTargets: number) {
       forwarding: forwarding.optional(),
       /** `ali+tag@` reaches the account and it may send as it. */
       plus_addressing: z.boolean().optional(),
+      /** Undo send: JMAP submissions wait this long and can be canceled meanwhile. */
+      send_delay_seconds: z.number().int().min(0).max(MAX_SEND_DELAY_SECONDS).optional(),
     })
     .refine(
       (b) =>
         b.display_name !== undefined ||
         b.password !== undefined ||
         b.forwarding !== undefined ||
-        b.plus_addressing !== undefined,
+        b.plus_addressing !== undefined ||
+        b.send_delay_seconds !== undefined,
       'nothing to update',
     )
 }
@@ -103,6 +108,7 @@ export function v1AccountRoutes(
             ? undefined
             : body.forwarding && { to: body.forwarding.to, keepCopy: body.forwarding.keep_copy },
         plusAddressing: body.plus_addressing,
+        sendDelaySeconds: body.send_delay_seconds,
       })
       return c.json({ account: serializeAccount(account, c.get('app')) })
     })

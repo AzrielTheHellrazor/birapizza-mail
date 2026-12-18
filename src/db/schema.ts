@@ -141,6 +141,8 @@ export const mailAccounts = pgTable(
     forwardKeepCopy: boolean('forward_keep_copy').notNull().default(true),
     /** `ali+tag@` reaches `ali@` and the account may send as it (on unless turned off). */
     plusAddressing: boolean('plus_addressing').notNull().default(true),
+    /** Seconds JMAP submissions wait before release, so the client can undo them. */
+    sendDelaySeconds: integer('send_delay_seconds').notNull().default(0),
     /** Storage quota in bytes; null uses the app default (else 1 GiB). */
     quotaBytes: bigint('quota_bytes', { mode: 'number' }),
     /** Sum of the account's message sizes, kept by a trigger on `messages`. */
@@ -571,7 +573,10 @@ export const jmapSubmissions = pgTable(
     emailId: uuid('email_id').notNull(),
     threadId: uuid('thread_id').notNull(),
     envelope: jsonb('envelope')
-      .$type<{ mailFrom: { email: string }; rcptTo: { email: string }[] }>()
+      .$type<{
+        mailFrom: { email: string; parameters?: Record<string, string | null> | null }
+        rcptTo: { email: string }[]
+      }>()
       .notNull(),
     sendAt: timestamp('send_at', { withTimezone: true }).notNull().defaultNow(),
   },

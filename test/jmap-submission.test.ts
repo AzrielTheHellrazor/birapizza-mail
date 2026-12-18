@@ -241,3 +241,125 @@ describe('JMAP EmailSubmission', () => {
     expect(limited.notCreated.e.type).toBe('forbiddenToSend')
   })
 })
+
+describe('JMAP delayed send and undo', () => {
+  it('holds a submission with FUTURERELEASE parameters and cancels it', async () => {
+    const s = await account()
+    const session = await (
+      await t.request('GET', '/jmap/session', { headers: { authorization: s.auth } })
+    ).json()
+    const caps =
+      session.accounts[s.account.id].accountCapabilities['urn:ietf:params:jmap:submission']
+    expect(caps.maxDelayedSend).toBe(2592000)
+    expect(caps.submissionExtensions.FUTURERELEASE[0]).toBe('2592000')
+
+    const [, [, set]] = await s.sub([
+      ['Email/set', { accountId: s.account.id, create: { d: draft(s) } }, '0'],
+      [
+        'EmailSubmission/set',
+        {
+          accountId: s.account.id,
+          create: {
+            k: {
+              identityId: s.account.id,
+              emailId: '#d',
+              envelope: {
+                mailFrom: { email: s.account.address, parameters: { HOLDFOR: '600' } },
+                rcptTo: [{ email: 'veli@example.com' }],
+              },
+            },
+          },
+        },
+        '1',
+      ],
+    ])
+    const created = set.created.k
+    expect(created.undoStatus).toBe('pending')
+    expect(Date.parse(created.sendAt) - Date.now()).toBeGreaterThan(590_000)
+
+    const [[, pending]] = await s.sub([
+      [
+        'EmailSubmission/query',
+        { accountId: s.account.id, filter: { undoStatus: 'pending' } },
+        'q',
+      ],
+    ])
+    expect(pending.ids).toEqual([created.id])
+
+    const [[, undo], [, got]] = await s.sub([
+      [
+        'EmailSubmission/set',
+        { accountId: s.account.id, update: { [created.id]: { undoStatus: 'canceled' } } },
+        'u',
+      ],
+      ['EmailSubmission/get', { accountId: s.account.id, ids: [created.id] }, 'g'],
+    ])
+    expect(undo.updated).toEqual({ [created.id]: null })
+    expect(got.list[0].undoStatus).toBe('canceled')
+    const recips = await t.db
+      .select({ status: outboundRecipients.status })
+      .from(outboundRecipients)
+      .where(eq(outboundRecipients.messageId, created.id))
+    expect(recips.map((r) => r.status)).toEqual(['canceled'])
+
+    // A second cancel is refused.
+    const [[, again]] = await s.sub([
+      [
+        'EmailSubmission/set',
+        { accountId: s.account.id, update: { [created.id]: { undoStatus: 'canceled' } } },
+        'u',
+      ],
+    ])
+    expect(again.notUpdated[created.id].type).toBe('cannotUnsend')
+  })
+
+  it('delays every submission by the account undo-send window', async () => {
+    const s = await account()
+    const patched = await t.request('PATCH', `/v1/accounts/${s.account.id}`, {
+      token: s.key,
+      body: { send_delay_seconds: 20 },
+    })
+    expect((await patched.json()).account.send_delay_seconds).toBe(20)
+    const [, [, set]] = await s.sub([
+      ['Email/set', { accountId: s.account.id, create: { d: draft(s) } }, '0'],
+      [
+        'EmailSubmission/set',
+        { accountId: s.account.id, create: { k: { identityId: s.account.id, emailId: '#d' } } },
+        '1',
+      ],
+    ])
+    expect(set.created.k.undoStatus).toBe('pending')
+    const [msg] = await t.db
+      .select()
+      .from(outboundMessages)
+      .where(eq(outboundMessages.id, set.created.k.id))
+    const ahead = (msg?.scheduledAt?.getTime() ?? 0) - Date.now()
+    expect(ahead).toBeGreaterThan(15_000)
+    expect(ahead).toBeLessThanOrEqual(20_000)
+  })
+
+  it('rejects holds past 30 days', async () => {
+    const s = await account()
+    const [, [, set]] = await s.sub([
+      ['Email/set', { accountId: s.account.id, create: { d: draft(s) } }, '0'],
+      [
+        'EmailSubmission/set',
+        {
+          accountId: s.account.id,
+          create: {
+            k: {
+              identityId: s.account.id,
+              emailId: '#d',
+              envelope: {
+                mailFrom: { email: s.account.address, parameters: { HOLDFOR: '99999999' } },
+                rcptTo: [{ email: 'veli@example.com' }],
+              },
+            },
+          },
+        },
+        '1',
+      ],
+    ])
+    expect(set.notCreated.k.type).toBe('invalidProperties')
+  })
+})

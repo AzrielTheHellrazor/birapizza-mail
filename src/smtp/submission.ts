@@ -11,6 +11,7 @@ import type { AccountAuthenticator } from '../jmap/auth.js'
 import { ApiError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import { isOwnSender } from '../lib/plus.js'
+import { futureReleaseArgs, HoldError, holdUntil } from '../lib/release.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import { parseMessage } from '../store/parse.js'
 import { dropHeaderFields } from './auth-check.js'
@@ -68,8 +69,10 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
   const limiter = opts.ipLimits ? new IpLimiter(opts.ipLimits) : null
   const admitted = new WeakSet<SMTPServerSession>()
   const authed = new WeakMap<SMTPServerSession, Authed>()
+  /** FUTURERELEASE hold of the current transaction (RFC 4865). */
+  const holds = new WeakMap<SMTPServerSession, Date | null>()
 
-  return new SMTPServer({
+  const server = new SMTPServer({
     name: opts.hostname,
     banner: 'biramail submission',
     secure: opts.secure ?? false,
@@ -141,6 +144,12 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
       if (!isOwnSender(who.account, address.address)) {
         return callback(smtpError(553, `5.7.1 You may only send as <${who.account.address}>`))
       }
+      try {
+        holds.set(session, holdUntil(address.args || null))
+      } catch (err) {
+        if (err instanceof HoldError) return callback(smtpError(501, `5.5.4 ${err.message}`))
+        throw err
+      }
       callback()
     },
 
@@ -186,7 +195,9 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
           ])
 
           const recipients = session.envelope.rcptTo.map((r) => r.address)
+          const scheduledAt = holds.get(session) ?? null
           const queued = await opts.queue.enqueue({
+            scheduledAt,
             app: who.app,
             accountId: who.account.id,
             mailFrom,
@@ -209,8 +220,14 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
             from: address,
             recipients: recipients.length,
             size: raw.length,
+            ...(scheduledAt ? { hold_until: scheduledAt.toISOString() } : {}),
           })
-          callback(null, `2.0.0 Queued as ${queued.message.id}`)
+          callback(
+            null,
+            scheduledAt
+              ? `2.0.0 Held until ${scheduledAt.toISOString()} as ${queued.message.id}`
+              : `2.0.0 Queued as ${queued.message.id}`,
+          )
         })
         .catch((err) => {
           if (err instanceof ApiError) {
@@ -231,4 +248,26 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
         })
     },
   })
+  advertiseFutureRelease(server)
+  return server
+}
+
+/**
+ * Adds `FUTURERELEASE` to the EHLO reply. smtp-server has no option for extra EHLO keywords, so
+ * each connection's 250 multi-line EHLO response (the only one listing PIPELINING) gets it.
+ */
+function advertiseFutureRelease(server: SMTPServer) {
+  type Conn = { send(code: number, data: unknown, context?: unknown): unknown }
+  const connections = (server as unknown as { connections: Set<Conn> }).connections
+  const add = connections.add.bind(connections)
+  connections.add = (conn: Conn) => {
+    const send = conn.send.bind(conn)
+    conn.send = (code, data, context) => {
+      if (code === 250 && Array.isArray(data) && data.includes('PIPELINING')) {
+        data = [...data, `FUTURERELEASE ${futureReleaseArgs().join(' ')}`]
+      }
+      return send(code, data, context)
+    }
+    return add(conn)
+  }
 }

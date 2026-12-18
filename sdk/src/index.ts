@@ -100,6 +100,8 @@ export interface Account {
   forwarding: { to: string[]; keep_copy: boolean }
   /** `local+tag@` reaches this account and it may send as it. */
   plus_addressing: boolean
+  /** Undo send: JMAP submissions wait this many seconds and can be canceled meanwhile. */
+  send_delay_seconds: number
   /** Storage use; the limit is set by the service admin (default 1 GiB). */
   quota: {
     limit_bytes: number
@@ -329,6 +331,7 @@ export class BiraMail {
         /** null turns forwarding off. */
         forwarding?: { to: string[]; keepCopy?: boolean } | null
         plusAddressing?: boolean
+        sendDelaySeconds?: number
       },
     ) =>
       this.request<{ account: Account }>('PATCH', `/v1/accounts/${encodeURIComponent(id)}`, {
@@ -339,6 +342,7 @@ export class BiraMail {
             ? undefined
             : patch.forwarding && { to: patch.forwarding.to, keep_copy: patch.forwarding.keepCopy },
         plus_addressing: patch.plusAddressing,
+        send_delay_seconds: patch.sendDelaySeconds,
       }),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
   }
