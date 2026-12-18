@@ -61,22 +61,30 @@ services:
       traefik.http.routers.biramail-discovery.tls.certresolver: letsencrypt
       traefik.http.routers.biramail-discovery.service: biramail
 
-  # Copies the Let's Encrypt certificates Traefik keeps in acme.json out as PEM files
-  # (one folder per domain) for the mail listeners. Only runs with COMPOSE_PROFILES=certs
-  # and TRAEFIK_ACME_DIR set in .env; the app re-reads renewed files hourly.
+  # Copies the Let's Encrypt certificate of the mail host name (MAIL_HTTP_HOST) that
+  # Traefik keeps in acme.json out as PEM files for the mail listeners. acme.json holds
+  # every site's key, so the dumper writes inside its own container and only the mail
+  # host's folder reaches the shared volume. Only runs with COMPOSE_PROFILES=certs and
+  # TRAEFIK_ACME_DIR set in .env; the app re-reads renewed files hourly.
   certs:
     image: ldez/traefik-certs-dumper:v2.9.3
     profiles: [certs]
     restart: unless-stopped
+    environment:
+      CERT_HOST: ${MAIL_HTTP_HOST:-mail.bira.pizza}
     entrypoint:
       - sh
       - -c
       - >-
         while ! [ -e /traefik/acme.json ]; do sleep 5; done;
+        printf '%s\n' 'set -e' 'src=/tmp/dump/$$CERT_HOST' '[ -f "$$src/cert.pem" ] || exit 0'
+        'mkdir -p "/certs/$$CERT_HOST"' 'cp "$$src/cert.pem" "$$src/key.pem" "/certs/$$CERT_HOST/"'
+        'find /certs -mindepth 1 -maxdepth 1 ! -name "$$CERT_HOST" -exec rm -rf {} +'
+        'chown -R 1000:1000 /certs' 'chmod 600 "/certs/$$CERT_HOST/key.pem"' > /tmp/publish.sh;
         exec traefik-certs-dumper file --version v2 --watch
-        --source /traefik/acme.json --dest /certs --domain-subdir=true
+        --source /traefik/acme.json --dest /tmp/dump --domain-subdir=true
         --crt-name cert --crt-ext .pem --key-name key --key-ext .pem
-        --post-hook 'chown -R 1000:1000 /certs'
+        --post-hook 'sh /tmp/publish.sh'
     volumes:
       - ${TRAEFIK_ACME_DIR:-/nonexistent}:/traefik:ro
       - biramail-certs:/certs
