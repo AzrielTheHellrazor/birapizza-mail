@@ -10,6 +10,7 @@ import type { App, MailAccount } from '../db/schema.js'
 import type { AccountAuthenticator } from '../jmap/auth.js'
 import { ApiError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
+import { isOwnSender } from '../lib/plus.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import { parseMessage } from '../store/parse.js'
 import { dropHeaderFields } from './auth-check.js'
@@ -137,7 +138,7 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
     onMailFrom(address: SMTPServerAddress, session: SMTPServerSession, callback) {
       const who = authed.get(session)
       if (!who) return callback(smtpError(530, '5.7.0 Authentication required'))
-      if (address.address.toLowerCase() !== who.account.address) {
+      if (!isOwnSender(who.account, address.address)) {
         return callback(smtpError(553, `5.7.1 You may only send as <${who.account.address}>`))
       }
       callback()
@@ -159,11 +160,13 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
         .then(async (received) => {
           if (stream.sizeExceeded) return callback(smtpError(552, '5.3.4 Message too big'))
           if (!who) return callback(smtpError(530, '5.7.0 Authentication required'))
-          const address = who.account.address
           const parsed = await parseMessage(received)
-          if (parsed.from.length !== 1 || parsed.from[0]?.email.toLowerCase() !== address) {
-            return callback(smtpError(550, `5.7.1 From header must be <${address}>`))
+          const address = (parsed.from[0]?.email ?? '').toLowerCase()
+          if (parsed.from.length !== 1 || !isOwnSender(who.account, address)) {
+            const own = who.account.address
+            return callback(smtpError(550, `5.7.1 From header must be <${own}>`))
           }
+          const mailFrom = (session.envelope.mailFrom || { address }).address.toLowerCase()
 
           // Submission fixups (RFC 6409 section 8): Date and Message-ID when missing, and
           // never pass Bcc on to the recipients.
@@ -186,7 +189,7 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
           const queued = await opts.queue.enqueue({
             app: who.app,
             accountId: who.account.id,
-            mailFrom: address,
+            mailFrom,
             recipients,
             raw,
             summary: {

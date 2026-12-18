@@ -30,9 +30,15 @@ function updateBody(maxForwardTargets: number) {
       display_name: displayNameSchema.optional(),
       password: passwordSchema.optional(),
       forwarding: forwarding.optional(),
+      /** `ali+tag@` reaches the account and it may send as it. */
+      plus_addressing: z.boolean().optional(),
     })
     .refine(
-      (b) => b.display_name !== undefined || b.password !== undefined || b.forwarding !== undefined,
+      (b) =>
+        b.display_name !== undefined ||
+        b.password !== undefined ||
+        b.forwarding !== undefined ||
+        b.plus_addressing !== undefined,
       'nothing to update',
     )
 }
@@ -90,6 +96,7 @@ export function v1AccountRoutes(
           body.forwarding === undefined
             ? undefined
             : body.forwarding && { to: body.forwarding.to, keepCopy: body.forwarding.keep_copy },
+        plusAddressing: body.plus_addressing,
       })
       return c.json({ account: serializeAccount(account) })
     })

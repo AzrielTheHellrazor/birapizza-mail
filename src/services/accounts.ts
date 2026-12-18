@@ -1,12 +1,20 @@
 import { and, asc, count, eq, gt } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { type App, apps, baseAddresses, type MailAccount, mailAccounts } from '../db/schema.js'
+import {
+  type App,
+  apps,
+  baseAddresses,
+  domainCatchAll,
+  type MailAccount,
+  mailAccounts,
+} from '../db/schema.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
-import { assertFeature } from '../lib/features.js'
+import { assertFeature, hasFeature } from '../lib/features.js'
 import { RESERVED_LOCAL_PARTS } from '../lib/local-part.js'
 import { hashPassword } from '../lib/password.js'
+import { cleanTag, splitPlus } from '../lib/plus.js'
 import { appForDomain, assertOwnAddress, mayUseBaseDomain } from './domains.js'
 import type { MessageStore } from './messages.js'
 
@@ -129,11 +137,13 @@ export class AccountService {
       password?: string
       /** null turns forwarding off. */
       forwarding?: { to: string[]; keepCopy: boolean } | null
+      plusAddressing?: boolean
     },
   ): Promise<MailAccount> {
     const set: Partial<typeof mailAccounts.$inferInsert> = { updatedAt: new Date() }
     if (patch.displayName !== undefined) set.displayName = patch.displayName
     if (patch.password !== undefined) set.passwordHash = await hashPassword(patch.password)
+    if (patch.plusAddressing !== undefined) set.plusAddressing = patch.plusAddressing
     if (patch.forwarding !== undefined) {
       const to = [...new Set((patch.forwarding?.to ?? []).map((a) => a.trim().toLowerCase()))]
       if (to.length > 0) {
@@ -178,35 +188,59 @@ export interface DeliveryOptions {
   operatorMailbox?: string
 }
 
+/** A recipient resolved to a local account. */
+export interface DeliveryTarget {
+  account: MailAccount
+  app: App
+  /** The sub-address tag (`ali+news@` -> `news`), when the address had one. */
+  tag?: string | null
+  /** Reached through the domain's catch-all. */
+  catchAll?: boolean
+}
+
 /**
- * Resolves an envelope recipient to a local account. Sub-addresses (`ali+news@...`) resolve to
- * `ali@...`. Returns `'unknown-domain'` when the domain is not ours, null when the user is unknown.
+ * Resolves an envelope recipient to a local account, in this order: the account itself, its
+ * sub-addresses (`ali+news@...` -> `ali@...`, unless the account turned plus addressing off), the
+ * reserved operator addresses, the domain's catch-all. Returns `'unknown-domain'` when the domain
+ * is not ours, null when nobody takes the address.
  */
 export async function findForDelivery(
   db: Db,
   rawAddress: string,
   opts: DeliveryOptions = {},
-): Promise<{ account: MailAccount; app: App } | 'unknown-domain' | null> {
+): Promise<DeliveryTarget | 'unknown-domain' | null> {
   const address = rawAddress.trim().toLowerCase()
   const at = address.lastIndexOf('@')
   if (at < 1) return null
   const domain = address.slice(at + 1)
-  const localPart = address.slice(0, at).split('+')[0] ?? ''
+  const { base, tag } = splitPlus(address.slice(0, at))
   const app = await appForDomain(db, domain)
   if (!app) return 'unknown-domain'
   const [row] = await db
     .select({ account: mailAccounts, app: apps })
     .from(mailAccounts)
     .innerJoin(apps, eq(mailAccounts.appId, apps.id))
-    .where(eq(mailAccounts.address, `${localPart}@${domain}`))
+    .where(eq(mailAccounts.address, `${base}@${domain}`))
   // The base domain is shared: accounts of other apps with base_domain_access live on it too.
-  if (row && (row.app.id === app.id || mayUseBaseDomain(row.app, domain))) return row
-  if (opts.operatorMailbox && RESERVED_LOCAL_PARTS.has(localPart)) {
+  const ours = row && (row.app.id === app.id || mayUseBaseDomain(row.app, domain))
+  if (row && ours && (tag === null || row.account.plusAddressing)) {
+    return { ...row, tag: tag === null ? null : cleanTag(tag) }
+  }
+  if (opts.operatorMailbox && RESERVED_LOCAL_PARTS.has(base)) {
     const target = opts.operatorMailbox.toLowerCase()
     // The operator mailbox itself is never a reserved address, so this cannot loop.
-    if (target.split('@')[0] === localPart) return null
+    if (target.split('@')[0] === base) return null
     const found = await findForDelivery(db, target)
-    return found === 'unknown-domain' ? null : found
+    return found === 'unknown-domain' || !found ? null : { account: found.account, app: found.app }
+  }
+  const [catchAll] = await db
+    .select({ account: mailAccounts, app: apps })
+    .from(domainCatchAll)
+    .innerJoin(mailAccounts, eq(mailAccounts.id, domainCatchAll.accountId))
+    .innerJoin(apps, eq(apps.id, mailAccounts.appId))
+    .where(and(eq(domainCatchAll.domain, domain), eq(domainCatchAll.appId, app.id)))
+  if (catchAll && catchAll.app.id === app.id && hasFeature(app, 'catch_all')) {
+    return { ...catchAll, tag: null, catchAll: true }
   }
   return null
 }
@@ -218,6 +252,7 @@ export function serializeAccount(a: MailAccount) {
     local_part: a.localPart,
     display_name: a.displayName,
     forwarding: { to: a.forwardTo, keep_copy: a.forwardKeepCopy },
+    plus_addressing: a.plusAddressing,
     created_at: a.createdAt.toISOString(),
     updated_at: a.updatedAt.toISOString(),
   }

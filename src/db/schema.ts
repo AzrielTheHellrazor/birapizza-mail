@@ -135,6 +135,8 @@ export const mailAccounts = pgTable(
     forwardTo: text('forward_to').array().notNull().default(sql`'{}'::text[]`),
     /** With forwarding on: also keep the message in this account (false: forward only). */
     forwardKeepCopy: boolean('forward_keep_copy').notNull().default(true),
+    /** `ali+tag@` reaches `ali@` and the account may send as it (on unless turned off). */
+    plusAddressing: boolean('plus_addressing').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -260,6 +262,20 @@ export const messageMailboxes = pgTable(
     uniqueIndex('message_mailboxes_mailbox_uid_unique').on(t.mailboxId, t.uid),
   ],
 )
+
+/** Catch-all: mail for unknown addresses of a domain goes to one account of the domain's app. */
+export const domainCatchAll = pgTable('domain_catch_all', {
+  domain: text('domain').primaryKey(),
+  appId: uuid('app_id')
+    .notNull()
+    .references(() => apps.id, { onDelete: 'cascade' }),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type DomainCatchAll = typeof domainCatchAll.$inferSelect
 
 /** UIDs removed from a mailbox, with the mod-sequence of the removal (QRESYNC VANISHED). */
 export const imapExpunged = pgTable(

@@ -14,8 +14,8 @@ export const TLS_REPORT_LOCAL_PART = 'tls-reports'
 
 /**
  * Mailbox local part. Deliberately stricter than RFC 5321: lowercase letters, digits and `.`, `_`, `-`;
- * 1-64 chars; starts and ends with a letter or digit; no `..`. `+` is left out because Stalwart uses
- * it for sub-addressing (`ali+news@...` is delivered to `ali@...`).
+ * 1-64 chars; starts and ends with a letter or digit; no `..`. `+` is left out because it marks
+ * sub-addresses (`ali+news@...` is delivered to `ali@...`, see `lib/plus.ts`).
  */
 export const localPartSchema = z
   .string()

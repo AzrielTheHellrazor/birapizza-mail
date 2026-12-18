@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   DEFAULT_MAILBOXES,
@@ -78,6 +78,22 @@ export class MessageStore {
   }
 
   /** Resolves a mailbox id or role (`inbox`, `sent`, ...) of the account. */
+  /** A top-level user mailbox by name, case-insensitive (plus-address tag folders). */
+  async findMailboxByName(accountId: string, name: string): Promise<Mailbox | null> {
+    const [row] = await this.db
+      .select()
+      .from(mailboxes)
+      .where(
+        and(
+          eq(mailboxes.accountId, accountId),
+          isNull(mailboxes.parentId),
+          sql`lower(${mailboxes.name}) = ${name.toLowerCase()}`,
+        ),
+      )
+      .limit(1)
+    return row ?? null
+  }
+
   async resolveMailbox(accountId: string, idOrRole: string): Promise<Mailbox> {
     const isUuid = /^[0-9a-f-]{36}$/i.test(idOrRole)
     const [row] = await this.db

@@ -237,6 +237,7 @@ const FEATURE_LABELS = {
   templates: 'Şablonlar',
   webhooks: "Webhook'lar",
   custom_domains: 'Özel alan adları',
+  catch_all: 'Catch-all',
 }
 
 /** The guest's pass limits, shown on their screens. */

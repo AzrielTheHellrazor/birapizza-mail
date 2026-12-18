@@ -12,6 +12,7 @@ import {
 import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
+import { splitPlus } from '../lib/plus.js'
 import { dkimTxt, ensureDkimKey } from '../outbound/dkim.js'
 
 export interface DomainResolver {
@@ -57,7 +58,9 @@ export async function sendingDomains(db: Db, app: App): Promise<string[]> {
 /** True when the app holds `<local>@<base>`: as a base address or as one of its accounts. */
 export async function holdsBaseAddress(db: Db, app: App, address: string): Promise<boolean> {
   const at = address.lastIndexOf('@')
-  const local = address.slice(0, at).toLowerCase()
+  // A held address covers its sub-addresses (`noreply+123@` with `noreply@` held).
+  const local = splitPlus(address.slice(0, at).toLowerCase()).base
+  address = `${local}${address.slice(at)}`
   const [held] = await db
     .select({ id: baseAddresses.id })
     .from(baseAddresses)

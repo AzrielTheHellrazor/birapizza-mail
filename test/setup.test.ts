@@ -11,7 +11,8 @@ beforeAll(async () => {
 beforeEach(() => t.reset())
 afterAll(() => t.close())
 
-const allOn = Object.fromEntries(APP_FEATURES.map((f) => [f, true]))
+// Default features: everything but the opt-in catch_all.
+const allOn = Object.fromEntries(APP_FEATURES.map((f) => [f, f !== 'catch_all']))
 
 describe('admin setup wizard API', () => {
   it('lists the options and checks slugs', async () => {

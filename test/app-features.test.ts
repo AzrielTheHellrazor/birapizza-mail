@@ -9,12 +9,13 @@ beforeAll(async () => {
 beforeEach(() => t.reset())
 afterAll(() => t.close())
 
-const allOn = Object.fromEntries(APP_FEATURES.map((f) => [f, true]))
+// Every feature starts on except catch_all, which is opt-in.
+const allOn = Object.fromEntries(APP_FEATURES.map((f) => [f, f !== 'catch_all']))
 const basic = (address: string, password: string) =>
   `Basic ${Buffer.from(`${address}:${password}`).toString('base64')}`
 
 describe('app features and limits', () => {
-  it('starts with every feature on and no account limit', async () => {
+  it('starts with the default features and no account limit', async () => {
     const { app } = await t.appWithKey('feat')
     expect(app.features).toEqual(allOn)
     expect(app.max_accounts).toBeNull()
