@@ -7,6 +7,7 @@ import { createDb } from '../src/db/client.js'
 import { runMigrations } from '../src/db/migrate.js'
 import { type Logger, silentLogger } from '../src/lib/logger.js'
 import type { DomainResolver } from '../src/services/domains.js'
+import { type FetchMetadata, OAuthService } from '../src/services/oauth.js'
 import { FsBlobStore } from '../src/store/blobs.js'
 
 /** Response whose JSON body is untyped, so tests can assert on it freely. */
@@ -19,7 +20,9 @@ const url =
   process.env.TEST_DATABASE_URL ?? 'postgres://biramail:biramail@localhost:5432/biramail_test'
 
 /** Real PostgreSQL test harness: migrates once per file, truncates between tests. */
-export async function setupTestApp(opts: { resolver?: DomainResolver; logger?: Logger } = {}) {
+export async function setupTestApp(
+  opts: { resolver?: DomainResolver; logger?: Logger; fetchClientMetadata?: FetchMetadata } = {},
+) {
   const { db, listen, close } = createDb(url, { max: 3 })
   await runMigrations(db)
   const blobs = new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-')))
@@ -37,6 +40,7 @@ export async function setupTestApp(opts: { resolver?: DomainResolver; logger?: L
     listen,
     logger: opts.logger ?? silentLogger,
     resolver: opts.resolver,
+    oauthService: new OAuthService(db, opts.fetchClientMetadata),
   })
 
   const request = async (
@@ -85,7 +89,7 @@ export async function setupTestApp(opts: { resolver?: DomainResolver; logger?: L
     admin,
     reset: () =>
       db.execute(
-        sql`truncate table log_events, jmap_changes, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps, passes cascade`,
+        sql`truncate table log_events, jmap_changes, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps, passes, oauth_clients cascade`,
       ),
     close,
   }

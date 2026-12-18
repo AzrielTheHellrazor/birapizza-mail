@@ -19,7 +19,7 @@ const FAILS_PER_WINDOW = 10
 const WINDOW_MS = 15 * 60_000
 
 /** Same client key as the public signup limiter: the last X-Forwarded-For hop (Traefik). */
-function clientIp(c: Context): string {
+export function clientIp(c: Context): string {
   const xff = c.req.header('x-forwarded-for')
   return xff?.split(',').pop()?.trim() || 'local'
 }
@@ -28,7 +28,7 @@ function isHttps(c: Context): boolean {
   return c.req.header('x-forwarded-proto') === 'https' || new URL(c.req.url).protocol === 'https:'
 }
 
-const SECURITY_HEADERS = {
+export const SECURITY_HEADERS = {
   'content-security-policy':
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'x-content-type-options': 'nosniff',
@@ -44,6 +44,12 @@ export interface LoginLinks {
 }
 
 const Email = z.email().max(320)
+
+/** Where a login may continue: only the OAuth consent page (no open redirects). */
+export function safeNext(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 4000) return undefined
+  return value.startsWith('/console/oauth?') ? value : undefined
+}
 
 /**
  * The console at `/console` (K4): one panel for the admin and for guests, screens by role.
@@ -68,7 +74,8 @@ export function consoleRoutes(deps: {
     c: Context,
     opts: { error?: string; info?: string },
     status: 200 | 401 | 429 = 200,
-  ) => page(c, loginHtml(opts), html, status)
+    next?: string,
+  ) => page(c, loginHtml({ ...opts, next }), html, status)
 
   /** Returns a response when the IP is locked out; otherwise null. */
   const locked = (c: Context) => {
@@ -94,9 +101,9 @@ export function consoleRoutes(deps: {
     sameSite: 'Strict' as const,
     maxAge: SESSION_TTL_SECONDS,
   })
-  const startGuest = (c: Context, passId: string) => {
+  const startGuest = (c: Context, passId: string, next?: string) => {
     setCookie(c, GUEST_COOKIE, guestSessions.issue(passId), cookieOpts(c, '/console'))
-    return c.redirect('/console')
+    return c.redirect(next ?? '/console')
   }
   const role = async (c: Context): Promise<'admin' | 'guest' | null> => {
     if (adminSessions.verify(getCookie(c, ADMIN_COOKIE))) return 'admin'
@@ -117,34 +124,38 @@ export function consoleRoutes(deps: {
       const r = await role(c)
       return r ? c.json({ role: r }) : c.json({ error: { code: 'unauthorized' } }, 401)
     })
-    .get('/login', (c) => loginPage(c, {}))
+    .get('/login', (c) => loginPage(c, {}, 200, safeNext(c.req.query('next'))))
     .post('/login/admin', async (c) => {
       const lock = locked(c)
       if (lock) return lock
       const form = await c.req.parseBody()
+      const next = safeNext(form.next)
       const token = typeof form.token === 'string' ? form.token.trim() : ''
       if (!token || !safeEqual(token, adminToken)) {
         fail(c)
         logger.warn('admin login failed', { remote_ip: clientIp(c) })
-        return loginPage(c, { error: 'Token hatalı.' }, 401)
+        return loginPage(c, { error: 'Token hatalı.' }, 401, next)
       }
       failures.delete(clientIp(c))
       // Path `/`: the page lives under /console, its API under /admin.
       setCookie(c, ADMIN_COOKIE, adminSessions.issue(), cookieOpts(c, '/'))
       logger.info('admin login', { remote_ip: clientIp(c) })
-      return c.redirect('/console')
+      return c.redirect(next ?? '/console')
     })
     .post('/login/pass', async (c) => {
       const lock = locked(c)
       if (lock) return lock
       const form = await c.req.parseBody()
+      const next = safeNext(form.next)
       const code = typeof form.code === 'string' ? form.code : ''
       const email = Email.safeParse(typeof form.email === 'string' ? form.email.trim() : '')
-      if (!code || !email.success) return loginPage(c, { error: 'Kod ve e-posta gerekli.' }, 401)
+      if (!code || !email.success) {
+        return loginPage(c, { error: 'Kod ve e-posta gerekli.' }, 401, next)
+      }
       try {
         const pass = await passes.bindCode(code, email.data)
         logger.info('guest pass bound', { pass_id: pass.id, remote_ip: clientIp(c) })
-        return startGuest(c, pass.id)
+        return startGuest(c, pass.id, next)
       } catch (err) {
         if (!(err instanceof ApiError)) throw err
         if (err.code === 'invalid_pass') fail(c)
@@ -154,7 +165,7 @@ export function consoleRoutes(deps: {
             : err.code === 'pass_bound'
               ? 'Bu davet kodu zaten kullanıldı. E-posta ile giriş bağlantısı iste.'
               : 'Bu e-postaya bağlı başka bir davet var.'
-        return loginPage(c, { error }, 401)
+        return loginPage(c, { error }, 401, next)
       }
     })
     .post('/login/email', async (c) => {

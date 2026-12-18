@@ -489,6 +489,28 @@ araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa g
 claude mcp add --transport http biramail https://api.mail.bira.pizza/mcp --header "Authorization: Bearer <anahtar>"
 ```
 
+### OAuth (claude.ai, Claude Desktop ve mobil)
+
+Anahtarsız bağlanmak için servis kendi OAuth 2.1 yetkilendirme sunucusudur. claude.ai'de Ayarlar >
+Bağlayıcılar > Özel bağlayıcı ekle, adres `https://api.mail.bira.pizza/mcp`. Claude Code'da
+`claude mcp add --transport http biramail https://api.mail.bira.pizza/mcp` ve `/mcp` içinden
+Authenticate.
+
+- Keşif: `/mcp` anahtarsız istekte `401` + `WWW-Authenticate: Bearer resource_metadata=...`;
+  `/.well-known/oauth-protected-resource[/mcp]` (RFC 9728) ve
+  `/.well-known/oauth-authorization-server` (RFC 8414).
+- İstemci kaydı: DCR (`POST /oauth/register`, yalnız public client, saatte IP başına 30) ya da
+  Client ID Metadata Document (https `client_id`, belge çekilir ve 24 saat önbelleğe alınır).
+  Loopback dönüş adresleri (`localhost`, `127.0.0.1`) port fark etmeksizin eşleşir.
+- `GET /oauth/authorize` aynı siteden bir yönlendirmeyle `/console/oauth` izin sayfasına geçer
+  (konsol çerezleri `SameSite=Strict`). Giriş yoksa konsol girişi açılır ve geri döner. Kullanıcı
+  erişimi seçer: her şey (yönetici ya da misafirin kendi uygulamaları) veya tek uygulama.
+- `POST /oauth/token`: `authorization_code` (S256 PKCE zorunlu, kod 5 dk ve tek kullanımlık; ikinci
+  kullanım bağlantıyı iptal eder) ve `refresh_token` (her yenilemede ikisi de döner, eskisi
+  geçersizleşir). Erişim anahtarı `bmo_...` 1 saat, yenileme 30 gün. `POST /oauth/revoke` (RFC 7009).
+- Bağlantılar konsolun MCP sayfasında listelenir ve kesilebilir (`/admin/oauth/grants`,
+  `/console/api/oauth/grants`). Misafirin daveti askıya alınınca anahtarları da çalışmaz.
+
 ## Geliştirici davetleri (pass) ve misafirler
 
 Admin, panelin "Geliştirici davetleri" ekranından (`/admin/passes`) davet üretir: en fazla uygulama

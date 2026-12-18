@@ -4,6 +4,7 @@ import { GUEST_COOKIE, type GuestSessions } from '../admin/session.js'
 import { parseApiKey } from '../lib/api-key.js'
 import { safeEqual, sha256Hex } from '../lib/crypto.js'
 import type { Logger } from '../lib/logger.js'
+import { INTERNAL_APP } from '../middleware/auth.js'
 import type { AppService } from '../services/apps.js'
 import { isPassToken, type PassTokenService } from '../services/pass-tokens.js'
 import { developerGuide, SETUP_PROMPT } from './guide.js'
@@ -14,7 +15,7 @@ export interface McpIdentity {
   scope: McpScope
   /** Guest: the pass id. App: the app id. */
   subject?: string
-  /** App scope: the API key itself (forwarded to /v1). */
+  /** App scope: the API key itself (forwarded to /v1). Unset for OAuth tokens. */
   apiKey?: string
 }
 
@@ -37,8 +38,8 @@ export function mcpRoutes(deps: {
   apps: AppService
   passTokens: PassTokenService
   guestSessions: GuestSessions
-  /** The service's own HTTP app, called in-process. */
-  fetchApi: (req: Request) => Promise<Response>
+  /** The service's own HTTP app, called in-process (env reaches the middlewares). */
+  fetchApi: (req: Request, env?: Record<symbol, unknown>) => Promise<Response>
   apiUrl: string
   logger: Logger
   /** Answers 401 with this resource metadata URL (OAuth discovery), when set. */
@@ -66,7 +67,8 @@ export function mcpRoutes(deps: {
     const base = id.scope === 'admin' ? '/admin' : id.scope === 'guest' ? '/console/api' : '/v1'
     const headers: Record<string, string> = {}
     if (id.scope === 'admin') headers.authorization = `Bearer ${deps.adminToken}`
-    if (id.scope === 'app') headers.authorization = `Bearer ${id.apiKey}`
+    if (id.scope === 'app' && id.apiKey) headers.authorization = `Bearer ${id.apiKey}`
+    const env = id.scope === 'app' && !id.apiKey ? { [INTERNAL_APP]: id.subject } : undefined
     if (id.scope === 'guest') {
       headers.cookie = `${GUEST_COOKIE}=${deps.guestSessions.issue(id.subject as string)}`
       headers['x-biramail-ui'] = '1'
@@ -79,6 +81,7 @@ export function mcpRoutes(deps: {
             body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
           body: body === undefined ? undefined : JSON.stringify(body),
         }),
+        env,
       )
       const text = await res.text()
       let parsed: unknown = null
