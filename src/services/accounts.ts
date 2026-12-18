@@ -17,6 +17,7 @@ import { hashPassword } from '../lib/password.js'
 import { cleanTag, splitPlus } from '../lib/plus.js'
 import { appForDomain, assertOwnAddress, mayUseBaseDomain } from './domains.js'
 import type { MessageStore } from './messages.js'
+import { quotaLimit } from './quota.js'
 
 const PG_UNIQUE_VIOLATION = '23505'
 
@@ -245,7 +246,7 @@ export async function findForDelivery(
   return null
 }
 
-export function serializeAccount(a: MailAccount) {
+export function serializeAccount(a: MailAccount, app?: Pick<App, 'defaultQuotaBytes'>) {
   return {
     id: a.id,
     address: a.address,
@@ -253,6 +254,18 @@ export function serializeAccount(a: MailAccount) {
     display_name: a.displayName,
     forwarding: { to: a.forwardTo, keep_copy: a.forwardKeepCopy },
     plus_addressing: a.plusAddressing,
+    ...(app
+      ? {
+          quota: {
+            /** Effective limit: the account's own, else the app default, else 1 GiB. */
+            limit_bytes: quotaLimit(a, app),
+            /** The account's own limit; null follows the app default. */
+            quota_bytes: a.quotaBytes,
+            used_bytes: a.usedBytes,
+            message_count: a.messageCount,
+          },
+        }
+      : {}),
     created_at: a.createdAt.toISOString(),
     updated_at: a.updatedAt.toISOString(),
   }

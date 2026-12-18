@@ -4,6 +4,7 @@ import type { App, MailAccount, Message } from '../db/schema.js'
 import type { AccountAuthenticator } from '../jmap/auth.js'
 import type { PushHub } from '../jmap/push.js'
 import type { Logger } from '../lib/logger.js'
+import { QuotaExceededError } from '../services/quota.js'
 import { type ParsedMessage, parseMessage } from '../store/parse.js'
 import {
   bodyStructure,
@@ -207,6 +208,8 @@ export class ImapSession {
         'SORT=DISPLAY',
         'CONDSTORE',
         'QRESYNC',
+        'QUOTA',
+        'QUOTA=RES-STORAGE',
       )
     }
     return caps
@@ -412,6 +415,23 @@ export class ImapSession {
         return
       case 'APPEND':
         return this.append(tag, args)
+      case 'GETQUOTAROOT': {
+        // One quota root, "", covering the whole account (RFC 9208 4.3).
+        const box = await this.o.store.findMailbox(this.acct().id, mailboxArg(args[0]))
+        if (!box) throw new ImapError('No such mailbox', 'NONEXISTENT')
+        this.write(
+          `* QUOTAROOT ${quote(encodeMutf7(box.path))} ""\r\n${await this.quotaLine()}${tag} OK GETQUOTAROOT completed\r\n`,
+        )
+        return
+      }
+      case 'GETQUOTA':
+        if (astring(args[0]) !== '') {
+          throw new ImapError('No such quota root', 'NONEXISTENT')
+        }
+        this.write(`${await this.quotaLine()}${tag} OK GETQUOTA completed\r\n`)
+        return
+      case 'SETQUOTA':
+        throw new ImapError('Quotas are set by the administrator', 'NOPERM')
       case 'IDLE':
         return this.startIdle(tag)
     }
@@ -607,6 +627,13 @@ export class ImapSession {
     this.write(`${tag} OK ${name} completed\r\n`)
   }
 
+  /** `* QUOTA "" (STORAGE used limit)`, in units of 1024 octets (RFC 9208 5.1). */
+  private async quotaLine(): Promise<string> {
+    const q = await this.o.store.quota(this.acct().id)
+    const kb = (n: number) => Math.ceil(n / 1024)
+    return `* QUOTA "" (STORAGE ${kb(q.usedBytes)} ${Math.floor(q.limitBytes / 1024)})\r\n`
+  }
+
   private async statusItems(box: ImapMailbox, items: Token): Promise<string[]> {
     if (items.t !== 'list') throw new ImapSyntaxError('Expected status items')
     const st = await this.o.store.status(box.id)
@@ -619,6 +646,9 @@ export class ImapSession {
       else if (n === 'UIDVALIDITY') out.push(`UIDVALIDITY ${box.uidValidity}`)
       else if (n === 'UNSEEN') out.push(`UNSEEN ${st.unseen}`)
       else if (n === 'SIZE') out.push(`SIZE ${st.size}`)
+      else if (n === 'DELETED') out.push(`DELETED ${st.deleted}`)
+      else if (n === 'DELETED-STORAGE')
+        out.push(`DELETED-STORAGE ${Math.ceil(st.deletedSize / 1024)}`)
       else throw new ImapSyntaxError(`Unknown status item ${n}`)
     }
     return out
@@ -1015,7 +1045,12 @@ export class ImapSession {
     const box = await this.o.store.findMailbox(this.acct().id, path)
     if (!box) throw new ImapError('No such mailbox', 'TRYCREATE')
     if (last.v.length === 0) throw new ImapError('Empty message', 'CANNOT')
-    const newUid = await this.o.store.append(this.acct().id, box.id, last.v, keywords, date)
+    const newUid = await this.o.store
+      .append(this.acct().id, box.id, last.v, keywords, date)
+      .catch((err) => {
+        if (err instanceof QuotaExceededError) throw new ImapError(err.message, 'OVERQUOTA')
+        throw err
+      })
     if (this.selected && this.selected.box.id === box.id) await this.sync(true)
     this.write(`${tag} OK [APPENDUID ${box.uidValidity} ${newUid}] APPEND completed\r\n`)
   }

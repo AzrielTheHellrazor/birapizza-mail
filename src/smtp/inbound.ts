@@ -13,6 +13,7 @@ import { CATCH_ALL_KEYWORD, plusKeyword } from '../lib/plus.js'
 import { logTlsReport, parseTlsReport } from '../protocols/mta-sts.js'
 import type { AccountService } from '../services/accounts.js'
 import type { MessageStore } from '../services/messages.js'
+import { QuotaExceededError, type QuotaService } from '../services/quota.js'
 import {
   type AuthCheck,
   checkAuth,
@@ -50,6 +51,8 @@ export interface InboundSmtpOptions {
   forwarding?: { forwarder: Forwarder; srs: Srs }
   /** Address whose mail is TLS reports (RFC 8460): parsed and logged, never stored. */
   tlsReportAddress?: string
+  /** Storage quotas: full mailboxes get 452 4.2.2 at RCPT, and a warning at 90%. */
+  quota?: QuotaService
 }
 
 /** Rspamd score from which mail that reached its account through a catch-all is junk. */
@@ -208,7 +211,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
       if (isReportSink(address.address)) return callback()
       opts.accounts
         .findForDelivery(address.address)
-        .then((found) => {
+        .then(async (found) => {
           if (found === 'unknown-domain') {
             return callback(smtpError(550, '5.7.1 Relaying denied'))
           }
@@ -216,6 +219,20 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (!found) return callback(smtpError(550, '5.1.1 No such user'))
           if (found.app.status !== 'active' || !hasFeature(found.app, 'mailboxes')) {
             return callback(smtpError(550, '5.2.1 Mailbox disabled'))
+          }
+          // Full: a temporary failure, so the sender retries once there is room (decision Y4).
+          if (opts.quota) {
+            try {
+              await opts.quota.assertRoom(found.account.id)
+            } catch (err) {
+              if (!(err instanceof QuotaExceededError)) throw err
+              opts.logger.info('smtp rcpt over quota', {
+                app_id: found.app.id,
+                account_id: found.account.id,
+                scope: err.scope,
+              })
+              return callback(smtpError(452, '4.2.2 Mailbox full, try again later'))
+            }
           }
           callback()
         })
@@ -341,6 +358,11 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
               ...(found.tag ? { tag: found.tag } : {}),
               ...(found.catchAll ? { catch_all: true } : {}),
             })
+            if (opts.quota) {
+              await opts.quota
+                .checkWarning(found.account.id, opts.store)
+                .catch((err) => opts.logger.error('quota warning failed', { error: String(err) }))
+            }
             opts.onDelivered?.({
               accountId: found.account.id,
               messageId: message.id,

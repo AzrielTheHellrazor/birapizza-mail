@@ -76,6 +76,10 @@ export const apps = pgTable('apps', {
   features: jsonb('features').$type<Record<string, boolean>>().notNull().default({}),
   /** Most mailbox accounts the app may hold; null = no limit. */
   maxAccounts: integer('max_accounts'),
+  /** Quota of the app's accounts that set none; null: 1 GiB. */
+  defaultQuotaBytes: bigint('default_quota_bytes', { mode: 'number' }),
+  /** Storage of all the app's accounts together; null: unlimited. */
+  maxStorageBytes: bigint('max_storage_bytes', { mode: 'number' }),
   /** The guest pass the app was opened with; null = the admin's. */
   ownerPassId: uuid('owner_pass_id').references(() => passes.id, { onDelete: 'restrict' }),
   /** Suspended because its pass was suspended, revoked or expired (undone with the pass). */
@@ -137,6 +141,13 @@ export const mailAccounts = pgTable(
     forwardKeepCopy: boolean('forward_keep_copy').notNull().default(true),
     /** `ali+tag@` reaches `ali@` and the account may send as it (on unless turned off). */
     plusAddressing: boolean('plus_addressing').notNull().default(true),
+    /** Storage quota in bytes; null uses the app default (else 1 GiB). */
+    quotaBytes: bigint('quota_bytes', { mode: 'number' }),
+    /** Sum of the account's message sizes, kept by a trigger on `messages`. */
+    usedBytes: bigint('used_bytes', { mode: 'number' }).notNull().default(0),
+    messageCount: integer('message_count').notNull().default(0),
+    /** Set when the 90% warning went out; cleared once usage falls below 80%. */
+    quotaWarnedAt: timestamp('quota_warned_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()

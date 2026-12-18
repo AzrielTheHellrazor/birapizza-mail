@@ -10,6 +10,7 @@ import {
   messages,
 } from '../db/schema.js'
 import { type MessageStore, normalizeKeywords } from '../services/messages.js'
+import { QuotaService } from '../services/quota.js'
 
 export const DELIMITER = '/'
 
@@ -278,11 +279,25 @@ export class ImapStore {
         messages: sql<number>`count(*)::int`,
         unseen: sql<number>`(count(*) filter (where not ('$seen' = any(${messages.keywords}))))::int`,
         size: sql<string>`coalesce(sum(${messages.size}), 0)::text`,
+        deleted: sql<number>`(count(*) filter (where '$deleted' = any(${messages.keywords})))::int`,
+        deletedSize: sql<string>`coalesce(sum(${messages.size}) filter (where '$deleted' = any(${messages.keywords})), 0)::text`,
       })
       .from(messageMailboxes)
       .innerJoin(messages, eq(messages.id, messageMailboxes.messageId))
       .where(eq(messageMailboxes.mailboxId, mailboxId))
-    return { messages: row?.messages ?? 0, unseen: row?.unseen ?? 0, size: Number(row?.size ?? 0) }
+    return {
+      messages: row?.messages ?? 0,
+      unseen: row?.unseen ?? 0,
+      size: Number(row?.size ?? 0),
+      deleted: row?.deleted ?? 0,
+      deletedSize: Number(row?.deletedSize ?? 0),
+    }
+  }
+
+  /** Storage used by the account and its effective limit (RFC 9208 QUOTA). */
+  async quota(accountId: string): Promise<{ usedBytes: number; limitBytes: number }> {
+    const u = await new QuotaService(this.db).usage(accountId)
+    return { usedBytes: u.usedBytes, limitBytes: u.limitBytes }
   }
 
   async loadMessages(accountId: string, ids: string[]): Promise<Map<string, Message>> {
@@ -433,6 +448,7 @@ export class ImapStore {
       mailboxIds: [mailboxId],
       keywords,
       receivedAt,
+      enforceQuota: true,
     })
     const [row] = await this.db
       .select({ uid: messageMailboxes.uid })

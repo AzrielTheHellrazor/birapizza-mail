@@ -11,7 +11,7 @@ import { RequestError } from '../jmap/errors.js'
 import { METHODS } from '../jmap/methods/index.js'
 import { allStates, PushHub } from '../jmap/push.js'
 import { sessionResource } from '../jmap/session.js'
-import { CORE, DEFAULT_LIMITS, type JmapLimits, MAIL, SUBMISSION } from '../jmap/types.js'
+import { CORE, DEFAULT_LIMITS, type JmapLimits, MAIL, QUOTA, SUBMISSION } from '../jmap/types.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import type { MessageStore } from '../services/messages.js'
@@ -31,7 +31,7 @@ export interface JmapDeps {
   limits?: JmapLimits
 }
 
-const KNOWN = new Set([CORE, MAIL, SUBMISSION])
+const KNOWN = new Set([CORE, MAIL, SUBMISSION, QUOTA])
 
 /** Public base URL as the client sees it (Traefik terminates TLS and sets X-Forwarded-*). */
 function baseUrl(c: Context): string {

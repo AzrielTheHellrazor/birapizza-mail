@@ -12,6 +12,7 @@ import {
 import { ApiError, notFound } from '../lib/errors.js'
 import type { BlobStore } from '../store/blobs.js'
 import { type ParsedMessage, parseMessage } from '../store/parse.js'
+import { QuotaService } from './quota.js'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
@@ -20,6 +21,11 @@ export interface DeliverOptions {
   mailboxIds?: string[]
   keywords?: string[]
   receivedAt?: Date
+  /**
+   * Refuse with QuotaExceededError when the message does not fit the account's quota (or its
+   * app's total). Inbound mail is checked earlier (RCPT) and system notices are never refused.
+   */
+  enforceQuota?: boolean
 }
 
 export interface MessageCursor {
@@ -114,6 +120,7 @@ export class MessageStore {
    * thread and files it in the given mailboxes.
    */
   async deliver(accountId: string, raw: Buffer, opts: DeliverOptions = {}): Promise<Message> {
+    if (opts.enforceQuota) await new QuotaService(this.db).assertRoom(accountId, raw.length)
     const parsed = await parseMessage(raw)
     const mailboxIds = opts.mailboxIds?.length
       ? await this.checkMailboxes(accountId, opts.mailboxIds)

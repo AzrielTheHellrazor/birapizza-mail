@@ -23,6 +23,7 @@ export const WEBHOOK_EVENTS = [
   'email.expired',
   'email.complained',
   'email.received',
+  'account.quota_warning',
 ] as const
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]
 
@@ -129,4 +130,14 @@ export async function recordReceived(db: Executor, accountId: string, messageId:
       size: message.size,
     },
   ])
+}
+
+/** Queues an account-level webhook event such as `account.quota_warning`. */
+export async function recordAccountEvent(
+  db: Executor,
+  appId: string,
+  type: Extract<WebhookEvent, `account.${string}`>,
+  data: object,
+) {
+  await fanOut(db, appId, type, [data])
 }
