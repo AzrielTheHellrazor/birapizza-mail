@@ -24,6 +24,8 @@ const bytesSchema = z
   .max(10 * 1024 ** 4)
   .nullable()
 const QuotaBody = z.object({ quota_bytes: bytesSchema })
+/** Default open / click tracking of the app's send API calls (decision Y5: off). */
+const trackingSchema = z.object({ opens: z.boolean().optional(), clicks: z.boolean().optional() })
 const CreateAppBody = z.object({
   slug: appSlugSchema,
   name: nameSchema,
@@ -32,6 +34,7 @@ const CreateAppBody = z.object({
   daily_send_limit: dailyLimitSchema.optional(),
   default_quota_bytes: bytesSchema.optional(),
   max_storage_bytes: bytesSchema.optional(),
+  tracking: trackingSchema.optional(),
 })
 const UpdateAppBody = z
   .object({
@@ -43,6 +46,7 @@ const UpdateAppBody = z
     max_accounts: maxAccountsSchema.optional(),
     default_quota_bytes: bytesSchema.optional(),
     max_storage_bytes: bytesSchema.optional(),
+    tracking: trackingSchema.optional(),
   })
   .refine((b) => Object.values(b).some((v) => v !== undefined), 'nothing to update')
 const CreateKeyBody = z.object({ name: nameSchema })
@@ -97,6 +101,8 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
           dailySendLimit: body.daily_send_limit,
           defaultQuotaBytes: body.default_quota_bytes,
           maxStorageBytes: body.max_storage_bytes,
+          trackOpens: body.tracking?.opens,
+          trackClicks: body.tracking?.clicks,
         })
         return c.json({ app: serializeApp(app) }, 201)
       })
@@ -115,6 +121,8 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
           maxAccounts: body.max_accounts,
           defaultQuotaBytes: body.default_quota_bytes,
           maxStorageBytes: body.max_storage_bytes,
+          trackOpens: body.tracking?.opens,
+          trackClicks: body.tracking?.clicks,
         })
         return c.json({ app: serializeApp(app) })
       })

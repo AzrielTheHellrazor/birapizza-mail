@@ -51,6 +51,8 @@ export interface SendEmailOptions {
   tags?: Tag[]
   /** Delivery TTL: seconds or `15m`, `2h`, `1d`. Undelivered recipients expire after it. */
   ttl?: number | string
+  /** Open / click tracking of the HTML body; missing keys follow the app's defaults (off). */
+  tracking?: { opens?: boolean; clicks?: boolean }
   /** ISO 8601 date or a Date, at most 30 days ahead. */
   scheduledAt?: string | Date
   /**
@@ -123,6 +125,8 @@ export type WebhookEventType =
   | 'email.suppressed'
   | 'email.canceled'
   | 'email.complained'
+  | 'email.opened'
+  | 'email.clicked'
   | 'email.received'
 
 export interface Invite {
@@ -205,6 +209,7 @@ function emailBody(o: SendEmailOptions | BatchEmailOptions) {
     tags: o.tags,
     unsubscribe: o.unsubscribe,
     ttl: o.ttl,
+    tracking: o.tracking,
     attachments: full.attachments?.map((a) => ({
       filename: a.filename,
       content: toBase64(a.content),

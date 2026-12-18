@@ -25,6 +25,7 @@ import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { consoleOAuthRoutes, oauthRoutes } from './routes/oauth.js'
+import { trackingRoutes } from './routes/tracking.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountSettingsRoutes } from './routes/v1/account-settings.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
@@ -53,6 +54,7 @@ import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
+import { TrackingTokens } from './tracking/tracking.js'
 import type { AppEnv } from './types.js'
 import { UnsubscribeTokens } from './unsubscribe/token.js'
 
@@ -107,10 +109,18 @@ export function createApp({
     createHmac('sha256', config.ADMIN_TOKEN).update('unsubscribe').digest('hex'),
   )
   const publicApiUrl = config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`
-  const emails = new EmailService(db, queue, store, logger, undefined, {
-    tokens: unsubscribeTokens,
-    baseUrl: publicApiUrl,
-  })
+  const trackingTokens = new TrackingTokens(
+    createHmac('sha256', config.ADMIN_TOKEN).update('tracking').digest('hex'),
+  )
+  const emails = new EmailService(
+    db,
+    queue,
+    store,
+    logger,
+    undefined,
+    { tokens: unsubscribeTokens, baseUrl: publicApiUrl },
+    { tokens: trackingTokens, baseUrl: publicApiUrl },
+  )
   const invites = new InviteService(db, accounts, { emails, queue })
   const app = new Hono<AppEnv>()
 
@@ -315,6 +325,7 @@ export function createApp({
 
   // Public: one-click unsubscribe links in mail (RFC 8058).
   app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))
+  app.route('/t', trackingRoutes(db, trackingTokens, logger))
 
   // Public: invite holders have no API key. Must stay above the API key middleware.
   app.route('/v1/signup', v1SignupRoutes(invites))

@@ -19,6 +19,8 @@ import { recordEmailEvents } from '../webhooks/events.js'
 import { signingKey, signMessage } from './dkim.js'
 
 export interface EnqueueInput {
+  /** Message id chosen in advance (tracking links carry it); default a new one. */
+  id?: string
   app: App
   accountId?: string | null
   /** SMTP MAIL FROM. Must be an address of the app's mail domain. */
@@ -177,6 +179,7 @@ export class OutboundQueue {
       const [message] = await tx
         .insert(outboundMessages)
         .values({
+          ...(input.id ? { id: input.id } : {}),
           appId: app.id,
           accountId: input.accountId ?? null,
           mailFrom,
