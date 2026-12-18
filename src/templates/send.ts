@@ -29,6 +29,8 @@ export async function sendSecret(
       text: opts.rendered.text,
       html: opts.rendered.html,
       tags: [{ name: 'category', value: opts.category }],
+      // Mail carrying a secret is never tracked (decision Y5).
+      tracking: { opens: false, clicks: false },
       ...(opts.ttlSeconds
         ? { ttl: Math.min(5 * 86_400, Math.max(60, Math.round(opts.ttlSeconds))) }
         : {}),

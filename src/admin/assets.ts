@@ -272,6 +272,8 @@ function featuresForm(a, reload) {
   const max = h('input', { type: 'number', min: 0, max: ceiling ?? undefined, placeholder: ceiling === null ? 'sınırsız' : 'en fazla ' + ceiling, value: a.max_accounts ?? '' })
   // Quotas in GB; only the admin sets them (decision Y4: default 1 GB per account).
   const gbInput = (bytes, placeholder) => h('input', { type: 'number', min: 0.001, step: 'any', placeholder, value: bytes ? bytes / GB : '' })
+  const trackOpens = h('input', { type: 'checkbox', checked: a.tracking?.opens })
+  const trackClicks = h('input', { type: 'checkbox', checked: a.tracking?.clicks })
   const quota = gbInput(a.default_quota_bytes, '1')
   const storage = gbInput(a.max_storage_bytes, 'sınırsız')
   return h('form', { class: 'card', onsubmit: async (e) => {
@@ -281,6 +283,7 @@ function featuresForm(a, reload) {
     if (isAdmin()) {
       patch.default_quota_bytes = gbBytes(quota.value)
       patch.max_storage_bytes = gbBytes(storage.value)
+      patch.tracking = { opens: trackOpens.checked, clicks: trackClicks.checked }
     }
     await api('PATCH', '/apps/' + a.id, patch)
     toast('Özellikler kaydedildi'); reload()
@@ -290,6 +293,8 @@ function featuresForm(a, reload) {
     h('div', { class: 'row' }, h('label', {}, 'En fazla hesap', max),
       isAdmin() ? h('label', {}, 'Hesap kotası (GB)', quota) : null,
       isAdmin() ? h('label', {}, 'Toplam depolama (GB)', storage) : null,
+      isAdmin() ? h('label', { class: 'row' }, trackOpens, 'açılma takibi') : null,
+      isAdmin() ? h('label', { class: 'row' }, trackClicks, 'tıklama takibi') : null,
       h('button', {}, 'Kaydet')),
   )
 }
@@ -505,7 +510,7 @@ async function pageLogs(params) {
 // ---------------------------------------------------------------- per-app (acts as the app)
 
 const appApi = (appId, method, path, body) => api(method, '/apps/' + appId + '/v1' + path, body)
-const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.received', 'account.quota_warning']
+const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.opened', 'email.clicked', 'email.received', 'account.quota_warning']
 const addrList = (list) => (list || []).map((a) => a.name ? a.name + ' <' + a.email + '>' : a.email).join(', ')
 const showSecret = (label, value, boxId) => {
   const box = document.getElementById(boxId || 'secret')

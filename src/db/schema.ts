@@ -81,6 +81,9 @@ export const apps = pgTable('apps', {
   defaultQuotaBytes: bigint('default_quota_bytes', { mode: 'number' }),
   /** Storage of all the app's accounts together; null: unlimited. */
   maxStorageBytes: bigint('max_storage_bytes', { mode: 'number' }),
+  /** Default open / click tracking of the send API (decision Y5: off). */
+  trackOpens: boolean('track_opens').notNull().default(false),
+  trackClicks: boolean('track_clicks').notNull().default(false),
   /** The guest pass the app was opened with; null = the admin's. */
   ownerPassId: uuid('owner_pass_id').references(() => passes.id, { onDelete: 'restrict' }),
   /** Suspended because its pass was suspended, revoked or expired (undone with the pass). */

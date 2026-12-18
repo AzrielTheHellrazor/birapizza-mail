@@ -16,6 +16,15 @@ const TEMPLATE_TTL: Record<string, number> = {
   magic_link: 15 * 60,
 }
 
+/** Templates carrying a code or sign-in link: never tracked (decision Y5). */
+export const AUTH_TEMPLATES = new Set([
+  'verify_email',
+  'verification_code',
+  'password_reset',
+  'magic_link',
+  'invite',
+])
+
 /**
  * Default delivery TTL of a template: its `expires_in_minutes` when given (the link or code is
  * dead after that anyway), else the template's default. At least a minute.
@@ -66,6 +75,7 @@ export function expandTemplate(raw: unknown, appName: string, ctx: z.RefinementC
       html: out.html,
       text: out.text,
       ...(ttl !== undefined ? { ttl } : {}),
+      ...(AUTH_TEMPLATES.has(ref.data.name) ? { tracking: { opens: false, clicks: false } } : {}),
     }
   } catch (err) {
     if (!(err instanceof TemplateError)) throw err
